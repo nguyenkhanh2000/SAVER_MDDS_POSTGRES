@@ -17,6 +17,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using SAVER_MDDS_POSTGRES.Settings;
 using static SAVER_MDDS_POSTGRES.Settings.RabbitMQSetting;
+using Manonero.Logger.Kafka.Settings;
 
 IHost host = Host.CreateDefaultBuilder(args)
     .ConfigureServices((hostContext, services) =>
@@ -24,6 +25,13 @@ IHost host = Host.CreateDefaultBuilder(args)
         // Sử dụng Options Pattern để map cấu hình từ appsettings.json vào các class
         services.Configure<RabbitMQSettings>(hostContext.Configuration.GetSection("RabbitMQ"));
         services.Configure<PostgresSettings>(hostContext.Configuration.GetSection("ConnectionStrings"));
+        services.Configure<KafkaSettings>(hostContext.Configuration.GetSection("KafkaSettings"));
+
+        // Đăng ký Kafka Logger
+        var loggingSetting = hostContext.Configuration
+        .GetSection("LoggingSetting")
+        .Get<LoggingSetting>();
+        services.AddKafkaLogger(loggingSetting, false);
 
         // Inject IOptions<PostgresSettings> để lấy chuỗi kết nối
         services.AddDbContext<AppDbContext>((serviceProvider, options) =>

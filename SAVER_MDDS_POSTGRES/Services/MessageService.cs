@@ -12,22 +12,33 @@ namespace SAVER_MDDS_POSTGRES.Services
     public class MessageService : IMessageService
     {
         private readonly AppDbContext _context;
+        private readonly ILogger<MessageService> _logger;
 
-        public MessageService(AppDbContext context)
+        public MessageService(AppDbContext context, ILogger<MessageService> logger)
         {
             _context = context;
+            _logger = logger;
         }
 
         public async Task InsertMessageAsync(string messageContent)
         {
-            var message = new MessageModel
+            _logger.LogInformation($"Bắt đầu chèn tin nhắn: {messageContent}");
+            try
             {
-                Content = messageContent,
-                ReceivedAt = DateTime.UtcNow
-            };
+                var message = new MessageModel
+                {
+                    Content = messageContent,
+                    ReceivedAt = DateTime.UtcNow
+                };
 
-            _context.Messages.Add(message);
-            await _context.SaveChangesAsync();
+                _context.Messages.Add(message);
+                await _context.SaveChangesAsync();
+                _logger.LogInformation($"Đã chèn tin nhắn thành công: {messageContent}");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, $"Lỗi khi chèn tin nhắn: {messageContent}");
+            }
         }
     }
 }
