@@ -8,6 +8,7 @@ namespace SAVER_MDDS_POSTGRES.Services.Interfaces
 {
     public interface IMessageService
     {
-        Task InsertMessageAsync(string messageContent);
+        Task InsertMessageAsync(object messageObject);
+        //Task InsertMessageAsync(string messageContent);
     }
 }

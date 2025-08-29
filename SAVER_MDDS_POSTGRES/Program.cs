@@ -18,6 +18,11 @@ using Microsoft.Extensions.Options;
 using SAVER_MDDS_POSTGRES.Settings;
 using static SAVER_MDDS_POSTGRES.Settings.RabbitMQSetting;
 using Manonero.Logger.Kafka.Settings;
+using SAVER_MDDS_POSTGRES.Parsers.Interfaces;
+using SAVER_MDDS_POSTGRES.Parsers;
+using SAVER_MDDS_POSTGRES.Parsers.FIX;
+using SAVER_MDDS_POSTGRES.Converters;
+using System.Threading.Channels;
 
 IHost host = Host.CreateDefaultBuilder(args)
     .ConfigureServices((hostContext, services) =>
@@ -31,7 +36,8 @@ IHost host = Host.CreateDefaultBuilder(args)
         var loggingSetting = hostContext.Configuration
         .GetSection("LoggingSetting")
         .Get<LoggingSetting>();
-        services.AddKafkaLogger(loggingSetting, false);
+        loggingSetting.AppName = "SAVER_MDDS_POSTGRES_SERVICE";
+        services.AddKafkaLogger(loggingSetting, true);
 
         // Inject IOptions<PostgresSettings> để lấy chuỗi kết nối
         services.AddDbContext<AppDbContext>((serviceProvider, options) =>
@@ -39,11 +45,20 @@ IHost host = Host.CreateDefaultBuilder(args)
             var settings = serviceProvider.GetRequiredService<IOptions<PostgresSettings>>().Value;
             options.UseNpgsql(settings.PostgresConnection);
         });
-
+        // TẠO HAI CHANNEL RIÊNG BIỆT CHO MỖI SÀN
+        services.AddSingleton(provider => Channel.CreateUnbounded<object>(new UnboundedChannelOptions { SingleReader = true }));
+        services.AddSingleton(provider => Channel.CreateUnbounded<object>(new UnboundedChannelOptions { SingleReader = true }));
         // Đăng ký các dịch vụ
         services.AddScoped<IMessageService, MessageService>();
+        services.AddSingleton<FIXMessageParser>();
+        services.AddSingleton<FixJsonConverter>();
+        services.AddSingleton<IMessageParserFactory, MessageParserFactory>();
+
         services.AddHostedService<HnxMessageConsumerWorker>();
         services.AddHostedService<HsxMessageConsumerWorker>();
+        // ĐĂNG KÝ HAI WORKER XỬ LÝ BATCH RIÊNG BIỆT
+        services.AddHostedService<HnxMessageBatchingWorker>();
+        services.AddHostedService<HsxMessageBatchingWorker>();
     })
     .Build();
 

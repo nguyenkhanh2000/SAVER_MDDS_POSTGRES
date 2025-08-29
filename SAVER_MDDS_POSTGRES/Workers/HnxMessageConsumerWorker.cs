@@ -2,6 +2,7 @@
 using Microsoft.Extensions.Options;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
+using SAVER_MDDS_POSTGRES.Parsers.Interfaces;
 using SAVER_MDDS_POSTGRES.Services.Interfaces;
 using System;
 using System.Collections.Generic;
@@ -19,14 +20,19 @@ namespace SAVER_MDDS_POSTGRES.Workers
         private readonly ILogger<HnxMessageConsumerWorker> _logger;
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly QueueConfig _hnxQueueConfig;
+        private readonly IMessageParserFactory _parserFactory;
+        private readonly Channel<object> _channelWriter; //channel riêng cho HNX
         private IConnection _connection; // Kết nối riêng cho Worker này
         private IModel _channel;
 
-        public HnxMessageConsumerWorker(ILogger<HnxMessageConsumerWorker> logger, IServiceScopeFactory scopeFactory, IOptions<RabbitMQSettings> rabbitMqOptions)
+        public HnxMessageConsumerWorker(ILogger<HnxMessageConsumerWorker> logger, IServiceScopeFactory scopeFactory, IOptions<RabbitMQSettings> rabbitMqOptions, IMessageParserFactory parserFactory, IServiceProvider serviceProvider)
         {
             _logger = logger;
             _scopeFactory = scopeFactory;
             _hnxQueueConfig = rabbitMqOptions.Value.HnxQueue;
+            _parserFactory = parserFactory;
+            // Lấy channel đầu tiên đã được đăng ký (HNX)
+            _channelWriter = serviceProvider.GetServices<Channel<object>>().First();
         }
 
         public override Task StartAsync(CancellationToken cancellationToken)
@@ -47,9 +53,9 @@ namespace SAVER_MDDS_POSTGRES.Workers
                 _channel = _connection.CreateModel();
 
                 // Khai báo Exchange
-                //_channel.ExchangeDeclare(exchange: _hnxQueueConfig.ExchangeName, type: ExchangeType.Fanout);
+                //_channel.ExchangeDeclare(exchange: _hnxQueueConfig.ExchangeName, type: ExchangeType.Direct, durable: true);
                 // Khai báo Queue
-                //_channel.QueueDeclare(queue: _hnxQueueConfig.QueueName, durable: true);
+                //_channel.QueueDeclare(queue: _hnxQueueConfig.QueueName, durable: false, exclusive: false, autoDelete: false, arguments: null);
                 // Binding Queue với Exchange
                 _channel.QueueBind(queue: _hnxQueueConfig.QueueName, exchange: _hnxQueueConfig.ExchangeName, routingKey: _hnxQueueConfig.RoutingKey);
 
@@ -74,17 +80,33 @@ namespace SAVER_MDDS_POSTGRES.Workers
                 var message = Encoding.UTF8.GetString(body);
                 _logger.LogInformation($"Nhận tin nhắn từ HNX: {message}");
 
-                using (var scope = _scopeFactory.CreateScope())
-                {
-                    var messageService = scope.ServiceProvider.GetRequiredService<IMessageService>();
-                    await messageService.InsertMessageAsync(message);
-                }
+                await ProcessMessageAsync(message);
 
                 _channel.BasicAck(deliveryTag: ea.DeliveryTag, multiple: false);
             };
 
             _channel.BasicConsume(queue: _hnxQueueConfig.QueueName, autoAck: false, consumer: consumer);
             return Task.CompletedTask;
+        }
+
+        private async Task ProcessMessageAsync(string message)
+        {
+            try
+            {
+                var parsedObject = _parserFactory.Parse(message);
+                if (parsedObject != null)
+                {
+                    await _channelWriter.Writer.WriteAsync(parsedObject);
+                }
+                else
+                {
+                    _logger.LogWarning($"Không thể parse tin nhắn: {message}");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, $"Lỗi khi xử lý tin nhắn: {message}");
+            }
         }
 
         public override Task StopAsync(CancellationToken cancellationToken)
