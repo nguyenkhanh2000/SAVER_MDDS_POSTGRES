@@ -78,7 +78,7 @@ namespace SAVER_MDDS_POSTGRES.Workers
             {
                 var body = ea.Body.ToArray();
                 var message = Encoding.UTF8.GetString(body);
-                _logger.LogInformation($"Nhận tin nhắn từ HNX: {message}");
+                //_logger.LogInformation($"Nhận tin nhắn từ HNX: {message}");
 
                 await ProcessMessageAsync(message);
 
@@ -93,7 +93,7 @@ namespace SAVER_MDDS_POSTGRES.Workers
         {
             try
             {
-                var parsedObject = _parserFactory.Parse(message);
+                var parsedObject = await _parserFactory.Parse(message);
                 if (parsedObject != null)
                 {
                     await _channelWriter.Writer.WriteAsync(parsedObject);
