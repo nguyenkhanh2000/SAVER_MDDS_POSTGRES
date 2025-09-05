@@ -110,21 +110,6 @@ namespace SAVER_MDDS_POSTGRES.Workers
                 {
                     //_logger.LogWarning($"Không thể parse tin nhắn: {message}");
                 }
-                // Sử dụng factory để lấy parser phù hợp dựa trên nội dung message
-                //var parsedObject = await _parserFactory.Parse(message);
-                //if (parsedObject != null)
-                //{
-                //    using (var scope = _scopeFactory.CreateScope())
-                //    {
-                //        var messageService = scope.ServiceProvider.GetRequiredService<IMessageService>();
-                //        // Gửi object đã được parse vào service để lưu trữ
-                //        await messageService.InsertMessageAsync(parsedObject);
-                //    }
-                //}
-                //else
-                //{
-                //    _logger.LogWarning($"Không thể parse tin nhắn: {message}");
-                //}
             }
             catch (Exception ex)
             {

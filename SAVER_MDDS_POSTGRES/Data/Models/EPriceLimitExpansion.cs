@@ -100,7 +100,11 @@ namespace SAVER_MDDS_POSTGRES.Data.Models
         /// </summary>
         [JsonProperty(PropertyName = __TAG_1148, Order = 13)]
         public double LowLimitPrice { get; set; }
+        //add trường mới - KhanhNV
+        [JsonProperty(PropertyName = __TAG_30649, Order = 14)]
+        public int PleUpLmtStep {  get; set; }
 
-
+        [JsonProperty(PropertyName = __TAG_30650, Order = 15)]
+        public int PleLwLmtStep { get; set; }
     }
 }

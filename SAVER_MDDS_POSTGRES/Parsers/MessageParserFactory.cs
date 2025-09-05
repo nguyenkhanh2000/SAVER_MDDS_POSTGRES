@@ -57,6 +57,9 @@ namespace SAVER_MDDS_POSTGRES.Parsers
                         ESecurityDefinition eSD = await this.Raw2Entity<ESecurityDefinition>(rawMessage);
                         return eSD;
                     case ESecurityStatus.__MSG_TYPE:
+                        ESecurityStatus eSS = await this.Raw2Entity<ESecurityStatus>(rawMessage);
+                        return eSS;
+                    case ESecurityInformationNotification.__MSG_TYPE:
                         ESecurityInformationNotification eSIN = await this.Raw2Entity<ESecurityInformationNotification>(rawMessage);
                         return eSIN;
                     case ESymbolClosingInformation.__MSG_TYPE:

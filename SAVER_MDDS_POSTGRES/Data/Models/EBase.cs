@@ -248,6 +248,8 @@ namespace SAVER_MDDS_POSTGRES.Data.Models
         public const string __TAG_30646 = "30646";
         public const string __TAG_30647 = "30647";
         public const string __TAG_30648 = "30648";
+        public const string __TAG_30649 = "30649";
+        public const string __TAG_30650 = "30650";
         public const string __TAG_30651 = "30651";
         public const string __TAG_30652 = "30652";
 

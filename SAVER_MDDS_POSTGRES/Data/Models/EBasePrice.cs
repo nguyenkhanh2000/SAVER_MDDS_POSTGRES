@@ -151,7 +151,7 @@ namespace SAVER_MDDS_POSTGRES.Data.Models
         /// <para><b>Tổng giá trị giao dịch lũy kế trong ngày</b></para>
         /// </summary>
         [JsonProperty(PropertyName = __TAG_381, Order = 15)]
-        public double GrossTradeAmt { get; set; }
+        public double GrossTradeAmt { get; set; } = EGlobalConfig.__INIT_NULL_DOUBLE;
 
         /// <summary>
         /// 2020-04-10 11:58:50 hungtq
