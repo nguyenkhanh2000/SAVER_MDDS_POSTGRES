@@ -23,6 +23,7 @@ using SAVER_MDDS_POSTGRES.Parsers;
 using SAVER_MDDS_POSTGRES.Parsers.FIX;
 using SAVER_MDDS_POSTGRES.Converters;
 using System.Threading.Channels;
+using StackExchange.Redis;
 
 IHost host = Host.CreateDefaultBuilder(args)
     .ConfigureServices((hostContext, services) =>
@@ -31,7 +32,13 @@ IHost host = Host.CreateDefaultBuilder(args)
         services.Configure<RabbitMQSettings>(hostContext.Configuration.GetSection("RabbitMQ"));
         services.Configure<PostgresSettings>(hostContext.Configuration.GetSection("ConnectionStrings"));
         services.Configure<KafkaSettings>(hostContext.Configuration.GetSection("KafkaSettings"));
-
+        services.Configure<RedisSettings>(hostContext.Configuration.GetSection("Redis"));
+        services.AddSingleton<IConnectionMultiplexer>(sp =>
+        {
+            var settings = sp.GetRequiredService<IOptions<RedisSettings>>().Value;
+            var connectionString = settings.ConnectionString;
+            return ConnectionMultiplexer.Connect(connectionString);
+        });
         // Đăng ký Kafka Logger
         var loggingSetting = hostContext.Configuration
         .GetSection("LoggingSetting")

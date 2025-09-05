@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 namespace SAVER_MDDS_POSTGRES.Data.Models
 {
     static public class EGlobalConfig
-    {
+    {        
         private const string DATETIME_FORMAT_1 = "yyyy-MM-dd HH:mm:ss.fff";
         private const string DATETIME_FORMAT_2 = "yyyyMMddHHmmssfff"; // 5G
         private const string DATETIME_FORMAT_3 = "yyyy-MM-dd";
@@ -28,6 +28,10 @@ namespace SAVER_MDDS_POSTGRES.Data.Models
         //const cho MessageParserFactory
         public const string __STRING_FIX_TAG_MSG_TYPE = EBasePrice.__TAG_35;
         public const string __STRING_FIX_SEPARATOR = "";
+        //const cho BatchingWorker
+        public const string TEMPLATE_JSON_TYPE_STATUS = "[{\"Time\":\"(DateTimeMonitor)\",\"Type\":\"2\",\"Data\":[{\"RowID\":\"(RowID)\",\"Info\":[[2,\"(StartedTime)\"],[6,\"(ActiveTime)\"],[7,\"(RowCount)\"],[8,\"(DurationFeeder)\"]]}]}]";
+        public const string FORMAT_DATETIME = "yyyy-MM-dd HH:mm:ss.fff";
+        public const string m_strChannelMonitor = "S5G_MONITOR";
 
         // select TO_TIMESTAMP('2019-05-17 02:14:26.123', 'YYYY/MM/DD HH24:MI:SS.FF3') FROM DUAL;
         public const string DATETIME_ORACLE = DATETIME_FORMAT_1;

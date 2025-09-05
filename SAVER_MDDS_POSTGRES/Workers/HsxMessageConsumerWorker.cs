@@ -106,14 +106,14 @@ namespace SAVER_MDDS_POSTGRES.Workers
                 {
                     await _channelWriter.Writer.WriteAsync(parsedObject);
                 }
-                else
-                {
-                    //_logger.LogWarning($"Không thể parse tin nhắn: {message}");
-                }
+                //else
+                //{
+                //    _logger.LogWarning($"Không thể parse tin nhắn: {message}");
+                //}
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, $"Lỗi khi xử lý tin nhắn: {message}");
+                _logger.LogError(ex, $"ProcessMessageAsync - Lỗi khi xử lý tin nhắn: {message}");
             }
         }
 
@@ -123,6 +123,6 @@ namespace SAVER_MDDS_POSTGRES.Workers
             _connection?.Close();
             _logger.LogInformation("HSX Worker đã dừng.");
             return base.StopAsync(cancellationToken);
-        }
+        }       
     }
 }

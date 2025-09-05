@@ -13,6 +13,9 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using NpgsqlTypes;
 using System.Diagnostics;
+using StackExchange.Redis;
+using System.Net;
+
 
 namespace SAVER_MDDS_POSTGRES.Workers
 {
@@ -22,15 +25,17 @@ namespace SAVER_MDDS_POSTGRES.Workers
         private readonly Channel<object> _channelReader;
         private readonly ILogger<HnxMessageBatchingWorker> _logger;
         private readonly IServiceScopeFactory _scopeFactory;
+        private readonly IConnectionMultiplexer _redis;
 
         private const int BatchSize = 5000;
         private static readonly TimeSpan TimeWindow = TimeSpan.FromMilliseconds(1000);
 
-        public HnxMessageBatchingWorker(IServiceProvider serviceProvider, ILogger<HnxMessageBatchingWorker> logger, IServiceScopeFactory scopeFactory)
+        public HnxMessageBatchingWorker(IServiceProvider serviceProvider, ILogger<HnxMessageBatchingWorker> logger, IServiceScopeFactory scopeFactory, IConnectionMultiplexer redis)
         {
             _channelReader = serviceProvider.GetServices<Channel<object>>().First();
             _logger = logger;
             _scopeFactory = scopeFactory;
+            _redis = redis;
         }
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
@@ -95,75 +100,60 @@ namespace SAVER_MDDS_POSTGRES.Workers
                     {
                         await connection.OpenAsync(stoppingToken);
                     }
-                    //1. Nhóm các msg theo typeMsg
+
                     var groupedMessages = messages.GroupBy(m => m.GetType());
-                    //2. Duyệt qua từng nhóm và thực hiện bulk insert tương ứng bằng Npgsql COPY
+
                     foreach (var group in groupedMessages)
                     {
                         var type = group.Key;
                         var items = group.ToList();
+
+                        await (type switch
+                        {
+                            var t when t == typeof(ESecurityDefinition) => InsertSecurityDefinitionsWithCopyAsync(connection, items.Cast<ESecurityDefinition>().ToList(), stoppingToken),
+                            var t when t == typeof(EPrice) => InsertPricesWithCopyAsync(connection, items.Cast<EPrice>().ToList(), stoppingToken),
+                            var t when t == typeof(EPriceRecovery) => InsertPriceRecoveryWithCopyAsync(connection, items.Cast<EPriceRecovery>().ToList(), stoppingToken),
+                            var t when t == typeof(ESecurityStatus) => InsertSecurityStatusWithCopyAsync(connection, items.Cast<ESecurityStatus>().ToList(), stoppingToken),
+                            var t when t == typeof(EIndex) => InsertIndexWithCopyAsync(connection, items.Cast<EIndex>().ToList(), stoppingToken),
+                            var t when t == typeof(EInvestorPerIndustry) => InsertInvestorPerIndustryWithCopyAsync(connection, items.Cast<EInvestorPerIndustry>().ToList(), stoppingToken),
+                            var t when t == typeof(EInvestorPerSymbol) => InsertInvestorPerSymbolWithCopyAsync(connection, items.Cast<EInvestorPerSymbol>().ToList(), stoppingToken),
+                            var t when t == typeof(ETopNMembersPerSymbol) => InsertTopNMembersPerSymbolWithCopyAsync(connection, items.Cast<ETopNMembersPerSymbol>().ToList(), stoppingToken),
+                            var t when t == typeof(ESecurityInformationNotification) => InsertSecurityInformationNotificationWithCopyAsync(connection, items.Cast<ESecurityInformationNotification>().ToList(), stoppingToken),
+                            var t when t == typeof(ESymbolClosingInformation) => InsertSymbolClosingInformationWithCopyAsync(connection, items.Cast<ESymbolClosingInformation>().ToList(), stoppingToken),
+                            var t when t == typeof(EOpenInterest) => InsertOpenInterestWithCopyAsync(connection, items.Cast<EOpenInterest>().ToList(), stoppingToken),
+                            var t when t == typeof(EVolatilityInterruption) => InsertVolatilityInterruptionWithCopyAsync(connection, items.Cast<EVolatilityInterruption>().ToList(), stoppingToken),
+                            var t when t == typeof(EDeemTradePrice) => InsertDeemTradePriceWithCopyAsync(connection, items.Cast<EDeemTradePrice>().ToList(), stoppingToken),
+                            var t when t == typeof(EForeignerOrderLimit) => InsertForeignerOrderLimitWithCopyAsync(connection, items.Cast<EForeignerOrderLimit>().ToList(), stoppingToken),
+                            var t when t == typeof(EMarketMakerInformation) => InsertMarketMakerInformationWithCopyAsync(connection, items.Cast<EMarketMakerInformation>().ToList(), stoppingToken),
+                            var t when t == typeof(ESymbolEvent) => InsertSymbolEventWithCopyAsync(connection, items.Cast<ESymbolEvent>().ToList(), stoppingToken),
+                            var t when t == typeof(EDrvProductEvent) => InsertDrvProductEventWithCopyAsync(connection, items.Cast<EDrvProductEvent>().ToList(), stoppingToken),
+                            var t when t == typeof(EIndexConstituentsInformation) => InsertIndexConstituentsInformationWithCopyAsync(connection, items.Cast<EIndexConstituentsInformation>().ToList(), stoppingToken),
+                            var t when t == typeof(EETFiNav) => InsertEETFiNavWithCopyAsync(connection, items.Cast<EETFiNav>().ToList(), stoppingToken),
+                            var t when t == typeof(EETFiIndex) => InsertETFiIndexWithCopyAsync(connection, items.Cast<EETFiIndex>().ToList(), stoppingToken),
+                            var t when t == typeof(EETFTrackingError) => InsertEETFTrackingErrorWithCopyAsync(connection, items.Cast<EETFTrackingError>().ToList(), stoppingToken),
+                            var t when t == typeof(ETopNSymbolsWithTradingQuantity) => InsertETopNSymbolsWithTradingQuantityWithCopyAsync(connection, items.Cast<ETopNSymbolsWithTradingQuantity>().ToList(), stoppingToken),
+                            var t when t == typeof(ETopNSymbolsWithCurrentPrice) => InsertETopNSymbolsWithCurrentPriceWithCopyAsync(connection, items.Cast<ETopNSymbolsWithCurrentPrice>().ToList(), stoppingToken),
+                            var t when t == typeof(ETopNSymbolsWithHighRatioOfPrice) => InsertETopNSymbolsWithHighRatioOfPriceWithCopyAsync(connection, items.Cast<ETopNSymbolsWithHighRatioOfPrice>().ToList(), stoppingToken),
+                            var t when t == typeof(ETopNSymbolsWithLowRatioOfPrice) => InsertETopNSymbolsWithLowRatioOfPriceWithCopyAsync(connection, items.Cast<ETopNSymbolsWithLowRatioOfPrice>().ToList(), stoppingToken),
+                            var t when t == typeof(ETradingResultOfForeignInvestors) => InsertETradingResultOfForeignInvestorsWithCopyAsync(connection, items.Cast<ETradingResultOfForeignInvestors>().ToList(), stoppingToken),
+                            var t when t == typeof(EDisclosure) => InsertEDisclosureWithCopyAsync(connection, items.Cast<EDisclosure>().ToList(), stoppingToken),
+                            var t when t == typeof(ERandomEnd) => InsertERandomEndWithCopyAsync(connection, items.Cast<ERandomEnd>().ToList(), stoppingToken),
+                            var t when t == typeof(EPriceLimitExpansion) => InsertEPriceLimitExpansionWithCopyAsync(connection, items.Cast<EPriceLimitExpansion>().ToList(), stoppingToken),
+                            _ => Task.CompletedTask // Default case, does nothing
+                        });
+
+                        // Logging for specific types
                         if (type == typeof(ESecurityDefinition))
                         {
-                            var dbSecurityDefinitions = items.Cast<ESecurityDefinition>().ToList();
-                            await InsertSecurityDefinitionsWithCopyAsync(connection, dbSecurityDefinitions, stoppingToken);
-                            _logger.LogInformation($"Đã bulk insert {dbSecurityDefinitions.Count} ESecurityDefinition tin nhắn.");
+                            _logger.LogInformation($"Đã bulk insert {items.Count} ESecurityDefinition tin nhắn.");
                         }
                         else if (type == typeof(EPrice))
                         {
-                            var dbPrices = items.Cast<EPrice>().ToList();
-                            await InsertPricesWithCopyAsync(connection, dbPrices, stoppingToken);
-                            _logger.LogInformation($"Đã bulk insert {dbPrices.Count} EPrice tin nhắn.");
+                            _logger.LogInformation($"Đã bulk insert {items.Count} EPrice tin nhắn.");
                         }
-                        else if (type == typeof(EPriceRecovery)) //msg_f
+                        else if (type == typeof(EPriceRecovery))
                         {
-                            var dbPriceRecovery = items.Cast<EPriceRecovery>().ToList();
-                            await InsertPriceRecoveryWithCopyAsync(connection, dbPriceRecovery, stoppingToken);
-                            _logger.LogInformation($"Đã bulk insert {dbPriceRecovery.Count} EPriceRecovery tin nhắn.");
-                        }
-                        else if (type == typeof(ESecurityStatus))
-                        {
-                            var dbSecurityStatus = items.Cast<ESecurityStatus>().ToList();
-                            await InsertSecurityStatusWithCopyAsync(connection, dbSecurityStatus, stoppingToken);
-
-                        }
-                        else if (type == typeof(EIndex))
-                        {
-                            var dbIndexs = items.Cast<EIndex>().ToList();
-                            await InsertIndexWithCopyAsync(connection, dbIndexs, stoppingToken);
-                        }
-                        else if (type == typeof(EInvestorPerIndustry)) //msg_m2
-                        {
-                            var dbIPerIndustry = items.Cast<EInvestorPerIndustry>().ToList();
-                            await InsertInvestorPerIndustryWithCopyAsync(connection, dbIPerIndustry, stoppingToken);
-                        }
-                        else if (type == typeof(EInvestorPerSymbol))  //msg_m3 --chua test
-                        {
-                            var dbIPerSymbol = items.Cast<EInvestorPerSymbol>().ToList();
-                            await InsertInvestorPerSymbolWithCopyAsync(connection, dbIPerSymbol, stoppingToken);
-                        }
-                        else if (type == typeof(ETopNMembersPerSymbol))  //msg_m4 --chua test
-                        {
-                            var dbTopNMPSymbol = items.Cast<ETopNMembersPerSymbol>().ToList();
-                            await InsertTopNMembersPerSymbolWithCopyAsync(connection, dbTopNMPSymbol, stoppingToken);
-                        }
-                        else if (type == typeof(ESecurityInformationNotification))  //msg_m7
-                        {
-                            var dbSecurityInfoNoti = items.Cast<ESecurityInformationNotification>().ToList();
-                            await InsertSecurityInformationNotificationWithCopyAsync(connection, dbSecurityInfoNoti, stoppingToken);
-                        }
-                        else if (type == typeof(ESymbolClosingInformation))
-                        {
-                            var dbSymbolCI = items.Cast<ESymbolClosingInformation>().ToList();
-                            await InsertSymbolClosingInformationWithCopyAsync(connection, dbSymbolCI, stoppingToken);
-                        }
-                        else if (type == typeof(EOpenInterest))
-                        {
-                            var dbOpenInterest = items.Cast<EOpenInterest>().ToList();
-                            await InsertOpenInterestWithCopyAsync(connection, dbOpenInterest, stoppingToken);
-                        }
-                        else
-                        {
-                            //_logger.LogWarning($"Không tìm thấy handler cho loại tin nhắn: {type.Name}.");
+                            _logger.LogInformation($"Đã bulk insert {items.Count} EPriceRecovery tin nhắn.");
                         }
                     }
                 }
@@ -173,6 +163,182 @@ namespace SAVER_MDDS_POSTGRES.Workers
                 _logger.LogError(ex, "Lỗi khi thực hiện bulk insert cho HSX.");
             }
         }
+        //private async Task ProcessBatchAsync(List<object> messages, CancellationToken stoppingToken)
+        //{
+        //    try
+        //    {
+        //        using (var scope = _scopeFactory.CreateScope())
+        //        {
+        //            var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        //            var connection = (NpgsqlConnection)context.Database.GetDbConnection();
+        //            if (connection.State != System.Data.ConnectionState.Open)
+        //            {
+        //                await connection.OpenAsync(stoppingToken);
+        //            }
+        //            //1. Nhóm các msg theo typeMsg
+        //            var groupedMessages = messages.GroupBy(m => m.GetType());
+        //            //2. Duyệt qua từng nhóm và thực hiện bulk insert tương ứng bằng Npgsql COPY
+        //            foreach (var group in groupedMessages) 
+        //            {
+        //                var type = group.Key;
+        //                var items = group.ToList();
+        //                if (type == typeof(ESecurityDefinition))
+        //                {
+        //                    var dbSecurityDefinitions = items.Cast<ESecurityDefinition>().ToList();
+        //                    await InsertSecurityDefinitionsWithCopyAsync(connection, dbSecurityDefinitions, stoppingToken);
+        //                    _logger.LogInformation($"Đã bulk insert {dbSecurityDefinitions.Count} ESecurityDefinition tin nhắn.");
+        //                }
+        //                else if (type == typeof(EPrice))
+        //                {
+        //                    var dbPrices = items.Cast<EPrice>().ToList();
+        //                    await InsertPricesWithCopyAsync(connection, dbPrices, stoppingToken);
+        //                    _logger.LogInformation($"Đã bulk insert {dbPrices.Count} EPrice tin nhắn.");
+        //                }
+        //                else if (type == typeof(EPriceRecovery)) //msg_f
+        //                {
+        //                    var dbPriceRecovery = items.Cast<EPriceRecovery>().ToList();
+        //                    await InsertPriceRecoveryWithCopyAsync(connection, dbPriceRecovery, stoppingToken);
+        //                    _logger.LogInformation($"Đã bulk insert {dbPriceRecovery.Count} EPriceRecovery tin nhắn.");
+        //                }
+        //                else if (type == typeof(ESecurityStatus))
+        //                {
+        //                    var dbSecurityStatus = items.Cast<ESecurityStatus>().ToList();
+        //                    await InsertSecurityStatusWithCopyAsync(connection, dbSecurityStatus, stoppingToken);
+
+        //                }
+        //                else if (type == typeof(EIndex))
+        //                {
+        //                    var dbIndexs = items.Cast<EIndex>().ToList();
+        //                    await InsertIndexWithCopyAsync(connection, dbIndexs, stoppingToken);
+        //                }
+        //                else if (type == typeof(EInvestorPerIndustry)) //msg_m2
+        //                {
+        //                    var dbIPerIndustry = items.Cast<EInvestorPerIndustry>().ToList();
+        //                    await InsertInvestorPerIndustryWithCopyAsync(connection, dbIPerIndustry, stoppingToken);
+        //                }
+        //                else if (type == typeof(EInvestorPerSymbol))  //msg_m3 
+        //                {
+        //                    var dbIPerSymbol = items.Cast<EInvestorPerSymbol>().ToList();
+        //                    await InsertInvestorPerSymbolWithCopyAsync(connection, dbIPerSymbol, stoppingToken);
+        //                }
+        //                else if (type == typeof(ETopNMembersPerSymbol))  //msg_m4
+        //                {
+        //                    var dbTopNMPSymbol = items.Cast<ETopNMembersPerSymbol>().ToList();
+        //                    await InsertTopNMembersPerSymbolWithCopyAsync(connection, dbTopNMPSymbol, stoppingToken);
+        //                }
+        //                else if (type == typeof(ESecurityInformationNotification))  //msg_m7
+        //                {
+        //                    var dbSecurityInfoNoti = items.Cast<ESecurityInformationNotification>().ToList();
+        //                    await InsertSecurityInformationNotificationWithCopyAsync(connection, dbSecurityInfoNoti, stoppingToken);
+        //                }
+        //                else if (type == typeof(ESymbolClosingInformation)) //msg_m8
+        //                {
+        //                    var dbSymbolCI = items.Cast<ESymbolClosingInformation>().ToList();
+        //                    await InsertSymbolClosingInformationWithCopyAsync(connection, dbSymbolCI, stoppingToken);
+        //                }
+        //                else if (type == typeof(EOpenInterest))  //msg_ma
+        //                {
+        //                    var dbOpenInterest = items.Cast<EOpenInterest>().ToList();
+        //                    await InsertOpenInterestWithCopyAsync(connection, dbOpenInterest, stoppingToken);
+        //                }
+        //                else if (type == typeof(EVolatilityInterruption)) //msg_md ----chua test
+        //                {
+        //                    var dbVolInterup = items.Cast<EVolatilityInterruption>().ToList();
+        //                    await InsertVolatilityInterruptionWithCopyAsync(connection, dbVolInterup, stoppingToken);
+        //                }
+        //                else if (type == typeof(EDeemTradePrice))  //msg_me
+        //                {
+        //                    var dbDeemTradePrice = items.Cast<EDeemTradePrice>().ToList();
+        //                    await InsertDeemTradePriceWithCopyAsync(connection, dbDeemTradePrice, stoppingToken);
+        //                }
+        //                else if (type == typeof(EForeignerOrderLimit))  //msg_me
+        //                {
+        //                    var dbForeignerOL = items.Cast<EForeignerOrderLimit>().ToList();
+        //                    await InsertForeignerOrderLimitWithCopyAsync(connection, dbForeignerOL, stoppingToken);
+        //                }
+        //                else if (type == typeof(EMarketMakerInformation))  //msg_mh
+        //                {
+        //                    var dbMMInfo = items.Cast<EMarketMakerInformation>().ToList();
+        //                    await InsertMarketMakerInformationWithCopyAsync(connection, dbMMInfo, stoppingToken);
+        //                }
+        //                else if (type == typeof(ESymbolEvent)) //msg_mI
+        //                {
+        //                    var dbSymbolEvent = items.Cast<ESymbolEvent>().ToList();
+        //                    await InsertSymbolEventWithCopyAsync(connection, dbSymbolEvent, stoppingToken);
+        //                }
+        //                else if (type == typeof(EDrvProductEvent)) //msg_mJ
+        //                {
+        //                    var dbDrvProductEvent = items.Cast<EDrvProductEvent>().ToList();
+        //                    await InsertDrvProductEventWithCopyAsync(connection, dbDrvProductEvent, stoppingToken);
+        //                }
+        //                else if (type == typeof(EIndexConstituentsInformation))  //msg_ml
+        //                {
+        //                    var dbIndexCI = items.Cast<EIndexConstituentsInformation>().ToList();
+        //                    await InsertIndexConstituentsInformationWithCopyAsync(connection, dbIndexCI, stoppingToken);
+        //                }
+        //                else if (type == typeof(EETFiNav)) //msg_MM
+        //                {
+        //                    var dbETFiNav = items.Cast<EETFiNav>().ToList();
+        //                    await InsertEETFiNavWithCopyAsync(connection, dbETFiNav, stoppingToken);
+        //                }
+        //                else if (type == typeof(EETFiIndex))  //msg_MN
+        //                {
+        //                    var dbETFiIndex = items.Cast<EETFiIndex>().ToList();
+        //                    await InsertETFiIndexWithCopyAsync(connection, dbETFiIndex, stoppingToken);
+        //                }
+        //                else if (type == typeof(EETFTrackingError))  //msg_MO
+        //                {
+        //                    var dbETFTrackingError = items.Cast<EETFTrackingError>().ToList();
+        //                    await InsertEETFTrackingErrorWithCopyAsync(connection, dbETFTrackingError, stoppingToken);
+        //                }
+        //                else if (type == typeof(ETopNSymbolsWithTradingQuantity))  //msg_MP
+        //                {
+        //                    var dbTopNSymbolWTQ = items.Cast<ETopNSymbolsWithTradingQuantity>().ToList();
+        //                    await InsertETopNSymbolsWithTradingQuantityWithCopyAsync(connection, dbTopNSymbolWTQ, stoppingToken);
+        //                }
+        //                else if (type == typeof(ETopNSymbolsWithCurrentPrice))  //msg_MQ
+        //                {
+        //                    var dbTopNSymbolWCP = items.Cast<ETopNSymbolsWithCurrentPrice>().ToList();
+        //                    await InsertETopNSymbolsWithCurrentPriceWithCopyAsync(connection, dbTopNSymbolWCP, stoppingToken);
+        //                }
+        //                else if (type == typeof(ETopNSymbolsWithHighRatioOfPrice))  //msg_MR
+        //                {
+        //                    var dbTopNSymbolWHRP = items.Cast<ETopNSymbolsWithHighRatioOfPrice>().ToList();
+        //                    await InsertETopNSymbolsWithHighRatioOfPriceWithCopyAsync(connection, dbTopNSymbolWHRP, stoppingToken);
+        //                }
+        //                else if (type == typeof(ETopNSymbolsWithLowRatioOfPrice))  //msg_Ms
+        //                {
+        //                    var dbTopNSymbolWLRP = items.Cast<ETopNSymbolsWithLowRatioOfPrice>().ToList();
+        //                    await InsertETopNSymbolsWithLowRatioOfPriceWithCopyAsync(connection, dbTopNSymbolWLRP, stoppingToken);
+        //                }
+        //                else if (type == typeof(ETradingResultOfForeignInvestors))  //msg_mt
+        //                {
+        //                    var dbTradingResultOFI = items.Cast<ETradingResultOfForeignInvestors>().ToList();
+        //                    await InsertETradingResultOfForeignInvestorsWithCopyAsync(connection, dbTradingResultOFI, stoppingToken);   
+        //                }
+        //                else if (type == typeof(EDisclosure))  //msg_mu -- chua test
+        //                {
+        //                    var dbDisclosure = items.Cast<EDisclosure>().ToList();
+        //                    await InsertEDisclosureWithCopyAsync(connection, dbDisclosure, stoppingToken);
+        //                }
+        //                else if (type == typeof(ERandomEnd))  //msg_mw  --chua test   
+        //                {
+        //                    var dbRandomEnd = items.Cast<ERandomEnd>().ToList();                                                  
+        //                    await InsertERandomEndWithCopyAsync(connection, dbRandomEnd, stoppingToken);
+        //                }
+        //                else if (type == typeof(EPriceLimitExpansion))  //msg_mx
+        //                {
+        //                    var dbPriceLimitEx = items.Cast<EPriceLimitExpansion>().ToList();
+        //                    await InsertEPriceLimitExpansionWithCopyAsync(connection, dbPriceLimitEx, stoppingToken);
+        //                }                        
+        //            }
+        //        }
+        //    }
+        //    catch (Exception ex)
+        //    {
+        //        _logger.LogError(ex, "Lỗi khi thực hiện bulk insert cho HSX.");
+        //    }
+        //}
         private async Task InsertSecurityDefinitionsWithCopyAsync(NpgsqlConnection connection, List<ESecurityDefinition> definitions, CancellationToken stoppingToken)
         {
             using (var importer = connection.BeginBinaryImport(@"
@@ -1142,6 +1308,1027 @@ namespace SAVER_MDDS_POSTGRES.Workers
                 _logger.LogError(ex, "InsertOpenInterestWithCopyAsync error");
             }
         }
+        private async Task InsertVolatilityInterruptionWithCopyAsync(NpgsqlConnection connection, List<EVolatilityInterruption> eVolInterup, CancellationToken stoppingToken)
+        {
+            try
+            {
+                var copyCmd = @"
+                COPY public.msg_md (
+                    beginstring, bodylength, msgtype, sendercompid, targetcompid,
+                    msgseqnum, sendingtime, marketid, boardid, symbol,
+                    vitypecode, vikindcode, staticvibaseprice, dynamicvibaseprice, viprice,
+                    staticvidispartiyratio, dynamicvidispartiyratio, checksum, date
+                )
+                FROM STDIN (FORMAT BINARY)";
+
+                using (var importer = connection.BeginBinaryImport(copyCmd))
+                {
+                    foreach (var eVI in eVolInterup)
+                    {
+                        await importer.StartRowAsync(stoppingToken);
+
+                        await importer.WriteAsync(eVI.BeginString, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync((int)eVI.BodyLength, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eVI.MsgType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eVI.SenderCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eVI.TargetCompID, NpgsqlDbType.Varchar, stoppingToken);
+
+                        await importer.WriteAsync(eVI.MsgSeqNum, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(
+                            DateTime.ParseExact(eVI.SendingTime, "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                            NpgsqlDbType.Timestamp,
+                            stoppingToken
+                            );
+                        await importer.WriteAsync(eVI.MarketID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eVI.BoardID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eVI.Symbol, NpgsqlDbType.Varchar, stoppingToken);
+
+                        await importer.WriteAsync(eVI.VITypeCode, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eVI.VIKindCode, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eVI.StaticVIBasePrice, NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(eVI.DynamicVIBasePrice, NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(eVI.VIPrice, NpgsqlDbType.Numeric, stoppingToken);
+
+                        await importer.WriteAsync(eVI.StaticVIDispartiyRatio, NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(eVI.DynamicVIDispartiyRatio, NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(long.Parse(eVI.CheckSum), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+                    }
+
+                    await importer.CompleteAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "InsertVolatilityInterruptionWithCopyAsync error");
+            }
+        }
+        private async Task InsertDeemTradePriceWithCopyAsync(NpgsqlConnection connection, List<EDeemTradePrice> eDeemTradePrice, CancellationToken stoppingToken)
+        {
+            try
+            {
+                var copyCmd = @"
+                COPY public.msg_me (
+                    beginstring, bodylength, msgtype, sendercompid, targetcompid,
+                    msgseqnum, sendingtime, marketid, boardid, symbol,
+                    expectedtradepx, expectedtradeqty, expectedtradeyield,
+                    checksum, date
+                )
+                FROM STDIN (FORMAT BINARY)";
+
+                using (var importer = connection.BeginBinaryImport(copyCmd))
+                {
+                    foreach (var eDTP in eDeemTradePrice)
+                    {
+                        await importer.StartRowAsync(stoppingToken);
+
+                        await importer.WriteAsync(eDTP.BeginString, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync((int)eDTP.BodyLength, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eDTP.MsgType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eDTP.SenderCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eDTP.TargetCompID, NpgsqlDbType.Varchar, stoppingToken);
+
+                        await importer.WriteAsync(eDTP.MsgSeqNum, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(
+                            DateTime.ParseExact(eDTP.SendingTime, "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                            NpgsqlDbType.Timestamp,
+                            stoppingToken
+                            );
+                        await importer.WriteAsync(eDTP.MarketID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eDTP.BoardID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eDTP.Symbol, NpgsqlDbType.Varchar, stoppingToken);
+
+                        await importer.WriteAsync(eDTP.ExpectedTradePx, NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(eDTP.ExpectedTradeQty, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(eDTP.ExpectedTradeYield, NpgsqlDbType.Numeric, stoppingToken);
+
+                        await importer.WriteAsync(long.Parse(eDTP.CheckSum), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+                    }
+
+                    await importer.CompleteAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "InsertDeemTradePriceWithCopyAsync error");
+            }
+        }
+        private async Task InsertForeignerOrderLimitWithCopyAsync(NpgsqlConnection connection, List<EForeignerOrderLimit> eForeignerOrderLimit, CancellationToken stoppingToken)
+        {
+            try
+            {
+                var copyCmd = @"
+                COPY public.msg_mf (
+                    beginstring, bodylength, msgtype, sendercompid, targetcompid,
+                    msgseqnum, sendingtime, marketid, symbol,
+                    foreignerbuyposblqty, foreignerorderlimitqty,
+                    checksum, date
+                )
+                FROM STDIN (FORMAT BINARY)";
+
+                using (var importer = connection.BeginBinaryImport(copyCmd))
+                {
+                    foreach (var eFOL in eForeignerOrderLimit)
+                    {
+                        await importer.StartRowAsync(stoppingToken);
+
+                        await importer.WriteAsync(eFOL.BeginString, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync((int)eFOL.BodyLength, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eFOL.MsgType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eFOL.SenderCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eFOL.TargetCompID, NpgsqlDbType.Varchar, stoppingToken);
+
+                        await importer.WriteAsync(eFOL.MsgSeqNum, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(
+                            DateTime.ParseExact(eFOL.SendingTime, "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                            NpgsqlDbType.Timestamp,
+                            stoppingToken
+                            );
+                        await importer.WriteAsync(eFOL.MarketID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eFOL.Symbol, NpgsqlDbType.Varchar, stoppingToken);
+
+                        await importer.WriteAsync(eFOL.ForeignerBuyPosblQty, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(eFOL.ForeignerOrderLimitQty, NpgsqlDbType.Bigint, stoppingToken);
+
+                        await importer.WriteAsync(long.Parse(eFOL.CheckSum), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+                    }
+
+                    await importer.CompleteAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "InsertForeignerOrderLimitWithCopyAsync error");
+            }
+        }
+        private async Task InsertMarketMakerInformationWithCopyAsync(NpgsqlConnection connection, List<EMarketMakerInformation> eMMInformation, CancellationToken stoppingToken)
+        {
+            try
+            {
+                var copyCmd = @"
+                COPY public.msg_mh (
+                    beginstring, bodylength, msgtype, sendercompid, targetcompid,
+                    msgseqnum, sendingtime, marketid,
+                    marketmakercontractcode, memberno,
+                    checksum, date
+                ) FROM STDIN (FORMAT BINARY)";
+
+                using (var importer = connection.BeginBinaryImport(copyCmd))
+                {
+                    foreach (var eMM in eMMInformation)
+                    {
+                        await importer.StartRowAsync(stoppingToken);
+
+                        await importer.WriteAsync(eMM.BeginString, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync((int)eMM.BodyLength, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eMM.MsgType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eMM.SenderCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eMM.TargetCompID, NpgsqlDbType.Varchar, stoppingToken);
+
+                        await importer.WriteAsync(eMM.MsgSeqNum, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(
+                            DateTime.ParseExact(eMM.SendingTime, "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                            NpgsqlDbType.Timestamp,
+                            stoppingToken
+                            );
+
+                        await importer.WriteAsync(eMM.MarketID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eMM.MarketMakerContractCode, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eMM.MemberNo, NpgsqlDbType.Varchar, stoppingToken);
+
+                        await importer.WriteAsync(long.Parse(eMM.CheckSum), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+                    }
+
+                    await importer.CompleteAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "InsertMarketMakerInformationWithCopyAsync error");
+            }
+        }
+        private async Task InsertSymbolEventWithCopyAsync(NpgsqlConnection connection, List<ESymbolEvent> eSymbolEvent, CancellationToken stoppingToken)
+        {
+            try
+            {
+                var copyCmd = @"
+                COPY public.msg_mi (
+                    beginstring, bodylength, msgtype, sendercompid, targetcompid,
+                    msgseqnum, sendingtime, marketid, symbol,
+                    eventkindcode, eventoccurrencereasoncode,
+                    eventstartdate, eventenddate,
+                    checksum, date
+                )
+                FROM STDIN (FORMAT BINARY)";
+
+                using (var importer = connection.BeginBinaryImport(copyCmd))
+                {
+                    foreach (var eSE in eSymbolEvent)
+                    {
+                        await importer.StartRowAsync(stoppingToken);
+
+                        await importer.WriteAsync(eSE.BeginString, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync((int)eSE.BodyLength, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eSE.MsgType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eSE.SenderCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eSE.TargetCompID, NpgsqlDbType.Varchar, stoppingToken);
+
+                        await importer.WriteAsync(eSE.MsgSeqNum, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(
+                            DateTime.ParseExact(eSE.SendingTime, "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                            NpgsqlDbType.Timestamp,
+                            stoppingToken
+                            );
+                        await importer.WriteAsync(eSE.MarketID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eSE.Symbol, NpgsqlDbType.Varchar, stoppingToken);
+
+                        await importer.WriteAsync(eSE.EventKindCode, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eSE.EventOccurrenceReasonCode, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eSE.EventStartDate, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eSE.EventEndDate, NpgsqlDbType.Varchar, stoppingToken);
+
+                        await importer.WriteAsync(long.Parse(eSE.CheckSum), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+                    }
+
+                    await importer.CompleteAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "InsertSymbolEventWithCopyAsync error");
+            }
+        }
+        private async Task InsertDrvProductEventWithCopyAsync(NpgsqlConnection connection, List<EDrvProductEvent> eDrvProductEvent, CancellationToken stoppingToken)
+        {
+            try
+            {
+                var copyCmd = @"
+                COPY public.msg_mj (
+                    beginstring, bodylength, msgtype, sendercompid, targetcompid,
+                    msgseqnum, sendingtime, productid,
+                    eventkindcode, eventoccurrencereasoncode,
+                    eventstartdate, eventenddate,
+                    checksum, date
+                ) FROM STDIN (FORMAT BINARY)";
+
+                using (var importer = connection.BeginBinaryImport(copyCmd))
+                {
+                    foreach (var eDPE in eDrvProductEvent)
+                    {
+                        await importer.StartRowAsync(stoppingToken);
+
+                        await importer.WriteAsync(eDPE.BeginString, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync((int)eDPE.BodyLength, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eDPE.MsgType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eDPE.SenderCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eDPE.TargetCompID, NpgsqlDbType.Varchar, stoppingToken);
+
+                        await importer.WriteAsync(eDPE.MsgSeqNum, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(
+                            DateTime.ParseExact(eDPE.SendingTime, "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                            NpgsqlDbType.Timestamp,
+                            stoppingToken
+                            );
+
+                        await importer.WriteAsync(eDPE.ProductID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eDPE.EventKindCode, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eDPE.EventOccurrenceReasonCode, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eDPE.EventStartDate, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eDPE.EventEndDate, NpgsqlDbType.Varchar, stoppingToken);
+
+                        await importer.WriteAsync(long.Parse(eDPE.CheckSum), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+                    }
+
+                    await importer.CompleteAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "InsertDrvProductEventWithCopyAsync error");
+            }
+        }
+        private async Task InsertIndexConstituentsInformationWithCopyAsync(NpgsqlConnection connection, List<EIndexConstituentsInformation> eIndexCI, CancellationToken stoppingToken)
+        {
+            try
+            {
+                var copyCmd = @"
+                COPY public.msg_ml (
+                    beginstring, bodylength, msgtype, sendercompid, targetcompid,
+                    msgseqnum, sendingtime, marketid,
+                    marketindexclass, indexstypecode, currency,
+                    idxname, idxenglishname,
+                    totalmsgno, currentmsgno,
+                    symbol, checksum, date
+                ) FROM STDIN (FORMAT BINARY)";
+
+                using (var importer = connection.BeginBinaryImport(copyCmd))
+                {
+                    foreach (var eICI in eIndexCI)
+                    {
+                        await importer.StartRowAsync(stoppingToken);
+
+                        await importer.WriteAsync(eICI.BeginString, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync((int)eICI.BodyLength, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eICI.MsgType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eICI.SenderCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eICI.TargetCompID, NpgsqlDbType.Varchar, stoppingToken);
+
+                        await importer.WriteAsync((long?)eICI.MsgSeqNum, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(
+                            DateTime.ParseExact(eICI.SendingTime, "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                            NpgsqlDbType.Timestamp,
+                            stoppingToken
+                            );
+
+                        await importer.WriteAsync(eICI.MarketID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eICI.MarketIndexClass, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eICI.IndexsTypeCode, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eICI.Currency, NpgsqlDbType.Varchar, stoppingToken);
+
+                        await importer.WriteAsync(eICI.IdxName, NpgsqlDbType.Text, stoppingToken);
+                        await importer.WriteAsync(eICI.IdxEnglishName, NpgsqlDbType.Text, stoppingToken);
+
+                        await importer.WriteAsync(eICI.TotalMsgNo, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(eICI.CurrentMsgNo, NpgsqlDbType.Bigint, stoppingToken);
+
+                        await importer.WriteAsync(eICI.Symbol, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(long.Parse(eICI.CheckSum), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+                    }
+
+                    await importer.CompleteAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "InsertIndexConstituentsInformationWithCopyAsync error");
+            }
+        }
+        private async Task InsertEETFiNavWithCopyAsync(NpgsqlConnection connection, List<EETFiNav> eETFiNav, CancellationToken stoppingToken)
+        {
+            try
+            {
+                var copyCmd = @"
+                COPY public.msg_mm (
+                    beginstring, bodylength, msgtype, sendercompid, targetcompid,
+                    msgseqnum, sendingtime, marketid, symbol,
+                    transacttime, inavvalue,
+                    checksum, date
+                ) FROM STDIN (FORMAT BINARY)";
+
+                using (var importer = connection.BeginBinaryImport(copyCmd))
+                {
+                    foreach (var eETF in eETFiNav)
+                    {
+                        await importer.StartRowAsync(stoppingToken);
+
+                        await importer.WriteAsync(eETF.BeginString, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync((int)eETF.BodyLength, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eETF.MsgType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eETF.SenderCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eETF.TargetCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eETF.MsgSeqNum, NpgsqlDbType.Bigint, stoppingToken);
+
+                        await importer.WriteAsync(
+                            DateTime.ParseExact(eETF.SendingTime, "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                            NpgsqlDbType.Timestamp,
+                            stoppingToken
+                            );
+
+                        await importer.WriteAsync(eETF.MarketID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eETF.Symbol, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eETF.TransactTime, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eETF.iNAVvalue, NpgsqlDbType.Numeric, stoppingToken);
+
+                        await importer.WriteAsync(long.Parse(eETF.CheckSum), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+                    }
+
+                    await importer.CompleteAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "InsertEETFiNavWithCopyAsync error");
+            }
+        }
+        private async Task InsertETFiIndexWithCopyAsync(NpgsqlConnection connection, List<EETFiIndex> eETFiIndex, CancellationToken stoppingToken)
+        {
+            try
+            {
+                var copyCmd = @"
+                COPY public.msg_mn (
+                    beginstring, bodylength, msgtype, sendercompid, targetcompid,
+                    msgseqnum, sendingtime, marketid, symbol,
+                    transacttime, valuesindexes,
+                    checksum, date
+                ) FROM STDIN (FORMAT BINARY)";
+
+                using (var importer = connection.BeginBinaryImport(copyCmd))
+                {
+                    foreach (var eETFI in eETFiIndex)
+                    {
+                        await importer.StartRowAsync(stoppingToken);
+
+                        // BeginString, BodyLength, MsgType, SenderCompID, TargetCompID
+                        await importer.WriteAsync(eETFI.BeginString, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync((int)eETFI.BodyLength, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eETFI.MsgType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eETFI.SenderCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eETFI.TargetCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eETFI.MsgSeqNum, NpgsqlDbType.Bigint, stoppingToken);
+
+                        await importer.WriteAsync(
+                            DateTime.ParseExact(eETFI.SendingTime, "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                            NpgsqlDbType.Timestamp,
+                            stoppingToken
+                            );
+                        await importer.WriteAsync(eETFI.MarketID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eETFI.Symbol, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eETFI.TransactTime, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eETFI.ValueIndexes, NpgsqlDbType.Numeric, stoppingToken);
+
+                        await importer.WriteAsync(long.Parse(eETFI.CheckSum), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+                    }
+
+                    await importer.CompleteAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "InsertETFiIndexWithCopyAsync error");
+            }
+        }
+        private async Task InsertEETFTrackingErrorWithCopyAsync(NpgsqlConnection connection, List<EETFTrackingError> eETFTrackingError, CancellationToken stoppingToken)
+        {
+            try
+            {
+                var copyCmd = @"
+                COPY public.msg_mo (
+                    beginstring, bodylength, msgtype, sendercompid, targetcompid,
+                    msgseqnum, sendingtime, marketid, symbol,
+                    tradedate, trackingerror, disparateratio,
+                    checksum, date
+                ) FROM STDIN (FORMAT BINARY)";
+
+                using (var importer = connection.BeginBinaryImport(copyCmd))
+                {
+                    foreach (var eETFTE in eETFTrackingError)
+                    {
+                        await importer.StartRowAsync(stoppingToken);
+
+                        await importer.WriteAsync(eETFTE.BeginString, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync((int)eETFTE.BodyLength, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eETFTE.MsgType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eETFTE.SenderCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eETFTE.TargetCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eETFTE.MsgSeqNum, NpgsqlDbType.Bigint, stoppingToken);
+
+                        await importer.WriteAsync(
+                            DateTime.ParseExact(eETFTE.SendingTime, "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                            NpgsqlDbType.Timestamp,
+                            stoppingToken
+                            );
+                        await importer.WriteAsync(eETFTE.MarketID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eETFTE.Symbol, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.ParseExact(eETFTE.TradeDate, "dd-MMM-yyyy", CultureInfo.InvariantCulture), DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+
+                        await importer.WriteAsync(eETFTE.TrackingError, NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(eETFTE.DisparateRatio, NpgsqlDbType.Numeric, stoppingToken);
+
+                        await importer.WriteAsync(long.Parse(eETFTE.CheckSum), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+                    }
+
+                    await importer.CompleteAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "InsertEETFTrackingErrorWithCopyAsync error");
+            }
+        }
+        private async Task InsertETopNSymbolsWithTradingQuantityWithCopyAsync(NpgsqlConnection connection, List<ETopNSymbolsWithTradingQuantity> eTopNSymbolWTQ, CancellationToken stoppingToken)
+        {
+            try
+            {
+                var copyCmd = @"
+                COPY public.msg_mp (
+                    beginstring,
+                    bodylength,
+                    msgtype,
+                    sendercompid,
+                    targetcompid,
+                    msgseqnum,
+                    sendingtime,
+                    marketid,
+                    totnumreports,
+                    rank,
+                    symbol,
+                    mdentrysize,
+                    checksum,
+                    date
+                )
+                FROM STDIN (FORMAT BINARY)";
+
+                using (var importer = connection.BeginBinaryImport(copyCmd))
+                {
+                    foreach (var eTNS in eTopNSymbolWTQ)
+                    {
+                        await importer.StartRowAsync(stoppingToken);
+
+                        await importer.WriteAsync(eTNS.BeginString, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync((int)eTNS.BodyLength, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eTNS.MsgType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNS.SenderCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNS.TargetCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNS.MsgSeqNum, NpgsqlDbType.Bigint, stoppingToken);
+
+                        await importer.WriteAsync(
+                            DateTime.ParseExact(eTNS.SendingTime, "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                            NpgsqlDbType.Timestamp,
+                            stoppingToken
+                            );
+
+                        await importer.WriteAsync(eTNS.MarketID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNS.TotNumReports, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(eTNS.Rank == null ? (int?)null : Convert.ToInt32(eTNS.Rank), NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eTNS.Symbol, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNS.MDEntrySize, NpgsqlDbType.Bigint, stoppingToken);
+
+                        await importer.WriteAsync(long.Parse(eTNS.CheckSum), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+                    }
+
+                    await importer.CompleteAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "InsertETopNSymbolsWithTradingQuantityWithCopyAsync error");
+            }
+        }
+        private async Task InsertETopNSymbolsWithCurrentPriceWithCopyAsync(NpgsqlConnection connection, List<ETopNSymbolsWithCurrentPrice> eTopNMSymbolWCP, CancellationToken stoppingToken)
+        {
+            try
+            {
+                var copyCmd = @"
+                COPY public.msg_mq (
+                    beginstring,
+                    bodylength,
+                    msgtype,
+                    sendercompid,
+                    targetcompid,
+                    msgseqnum,
+                    sendingtime,
+                    marketid,
+                    totnumreports,
+                    rank,
+                    symbol,
+                    mdentrypx,
+                    checksum,
+                    date
+                )
+                FROM STDIN (FORMAT BINARY)";
+
+                using (var importer = connection.BeginBinaryImport(copyCmd))
+                {
+                    foreach (var eTNMS in eTopNMSymbolWCP)
+                    {
+                        await importer.StartRowAsync(stoppingToken);
+
+                        await importer.WriteAsync(eTNMS.BeginString, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync((int)eTNMS.BodyLength, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eTNMS.MsgType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNMS.SenderCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNMS.TargetCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNMS.MsgSeqNum, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(
+                            DateTime.ParseExact(eTNMS.SendingTime, "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                            NpgsqlDbType.Timestamp,
+                            stoppingToken
+                            );
+                        await importer.WriteAsync(eTNMS.MarketID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNMS.TotNumReports, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(eTNMS.Rank == null ? (int?)null : Convert.ToInt32(eTNMS.Rank), NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eTNMS.Symbol, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNMS.MDEntryPx, NpgsqlDbType.Numeric, stoppingToken);
+
+                        await importer.WriteAsync(long.Parse(eTNMS.CheckSum), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+                    }
+
+                    await importer.CompleteAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "InsertETopNSymbolsWithCurrentPriceWithCopyAsync error");
+            }
+        }
+        private async Task InsertETopNSymbolsWithHighRatioOfPriceWithCopyAsync(NpgsqlConnection connection, List<ETopNSymbolsWithHighRatioOfPrice> eTopNSymbolWHRP, CancellationToken stoppingToken)
+        {
+            try
+            {
+                var copyCmd = @"
+                COPY public.msg_mr (
+                    beginstring,
+                    bodylength,
+                    msgtype,
+                    sendercompid,
+                    targetcompid,
+                    msgseqnum,
+                    sendingtime,
+                    marketid,
+                    totnumreports,
+                    rank,
+                    symbol,
+                    pricefluctuationratio,
+                    checksum,
+                    date
+                )
+                FROM STDIN (FORMAT BINARY)";
+
+                using (var importer = connection.BeginBinaryImport(copyCmd))
+                {
+                    foreach (var eTNSW in eTopNSymbolWHRP)
+                    {
+                        await importer.StartRowAsync(stoppingToken);
+
+                        await importer.WriteAsync(eTNSW.BeginString, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync((int)eTNSW.BodyLength, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eTNSW.MsgType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNSW.SenderCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNSW.TargetCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNSW.MsgSeqNum, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(
+                            DateTime.ParseExact(eTNSW.SendingTime, "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                            NpgsqlDbType.Timestamp,
+                            stoppingToken
+                            );
+                        await importer.WriteAsync(eTNSW.MarketID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNSW.TotNumReports, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(eTNSW.Rank == null ? (int?)null : Convert.ToInt32(eTNSW.Rank), NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eTNSW.Symbol, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNSW.PriceFluctuationRatio, NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(long.Parse(eTNSW.CheckSum), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+                    }
+
+                    await importer.CompleteAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "InsertETopNSymbolsWithHighRatioOfPriceWithCopyAsync error");
+            }
+        }
+        private async Task InsertETopNSymbolsWithLowRatioOfPriceWithCopyAsync(NpgsqlConnection connection, List<ETopNSymbolsWithLowRatioOfPrice> eTopNSymbolWLRP, CancellationToken stoppingToken)
+        {
+            try
+            {
+                var copyCmd = @"
+                COPY public.msg_ms (
+                    beginstring,
+                    bodylength,
+                    msgtype,
+                    sendercompid,
+                    targetcompid,
+                    msgseqnum,
+                    sendingtime,
+                    marketid,
+                    totnumreports,
+                    rank,
+                    symbol,
+                    pricefluctuationratio,
+                    checksum,
+                    date
+                )
+                FROM STDIN (FORMAT BINARY)";
+
+                using (var importer = connection.BeginBinaryImport(copyCmd))
+                {
+                    foreach (var eTNSW in eTopNSymbolWLRP)
+                    {
+                        await importer.StartRowAsync(stoppingToken);
+
+                        await importer.WriteAsync(eTNSW.BeginString, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync((int)eTNSW.BodyLength, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eTNSW.MsgType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNSW.SenderCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNSW.TargetCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNSW.MsgSeqNum, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(
+                            DateTime.ParseExact(eTNSW.SendingTime, "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                            NpgsqlDbType.Timestamp,
+                            stoppingToken
+                            );
+                        await importer.WriteAsync(eTNSW.MarketID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNSW.TotNumReports, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(eTNSW.Rank == null ? (int?)null : Convert.ToInt32(eTNSW.Rank), NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eTNSW.Symbol, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTNSW.PriceFluctuationRatio, NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(long.Parse(eTNSW.CheckSum), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+                    }
+
+                    await importer.CompleteAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "InsertETopNSymbolsWithLowRatioOfPriceWithCopyAsync error");
+            }
+        }
+        private async Task InsertETradingResultOfForeignInvestorsWithCopyAsync(NpgsqlConnection connection, List<ETradingResultOfForeignInvestors> eTradingResultOFI, CancellationToken stoppingToken)
+        {
+            try
+            {
+                var copyCmd = @"
+                COPY public.msg_mt (
+                    beginstring,
+                    bodylength,
+                    msgtype,
+                    sendercompid,
+                    targetcompid,
+                    msgseqnum,
+                    sendingtime,
+                    marketid,
+                    boardid,
+                    symbol,
+                    tradingsessionid,
+                    transacttime,
+                    forninvesttypecode,
+                    sellvolume,
+                    selltradeamount,
+                    buyvolume,
+                    buytradedamount,
+                    sellvolumetotal,
+                    selltradeamounttotal,
+                    buyvolumetotal,
+                    buytradedamounttotal,
+                    checksum,
+                    date
+                )
+                FROM STDIN (FORMAT BINARY)";
+
+                using (var importer = connection.BeginBinaryImport(copyCmd))
+                {
+                    foreach (var eTROFI in eTradingResultOFI)
+                    {
+                        await importer.StartRowAsync(stoppingToken);
+
+                        await importer.WriteAsync(eTROFI.BeginString, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync((int)eTROFI.BodyLength, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eTROFI.MsgType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTROFI.SenderCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTROFI.TargetCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTROFI.MsgSeqNum, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(
+                            DateTime.ParseExact(eTROFI.SendingTime, "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                            NpgsqlDbType.Timestamp,
+                            stoppingToken
+                            );
+                        await importer.WriteAsync(eTROFI.MarketID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTROFI.BoardID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTROFI.Symbol, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTROFI.TradingSessionID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTROFI.TransactTime, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eTROFI.FornInvestTypeCode, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(ToDbNullIfInvalid(eTROFI.SellVolume), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(ToDbNullIfInvalid(eTROFI.SellTradeAmount), NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(ToDbNullIfInvalid(eTROFI.BuyVolume), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(ToDbNullIfInvalid(eTROFI.BuyTradedAmount), NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(ToDbNullIfInvalid(eTROFI.SellVolumeTotal), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(ToDbNullIfInvalid(eTROFI.SellTradeAmountTotal), NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(ToDbNullIfInvalid(eTROFI.BuyVolumeTotal), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(ToDbNullIfInvalid(eTROFI.BuyTradeAmountTotal), NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(long.Parse(eTROFI.CheckSum), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+                    }
+
+                    await importer.CompleteAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "InsertETradingResultOfForeignInvestorsWithCopyAsync error");
+            }
+        }
+        private async Task InsertEDisclosureWithCopyAsync(NpgsqlConnection connection, List<EDisclosure> eDisclosure, CancellationToken stoppingToken)
+        {
+            try
+            {
+                var copyCmd = @"
+                COPY public.msg_mu (
+                    beginstring,
+                    bodylength,
+                    msgtype,
+                    sendercompid,
+                    targetcompid,
+                    msgseqnum,
+                    sendingtime,
+                    marketid,
+                    securityexchange,
+                    symbol,
+                    symbolname,
+                    disclosureid,
+                    totalmsgno,
+                    currentmsgno,
+                    lanquagecategory,
+                    datacategory,
+                    publicinformationdate,
+                    transmissiondate,
+                    processtype,
+                    headline,
+                    body,
+                    checksum,
+                    date
+                )
+                FROM STDIN (FORMAT BINARY)"
+                ;
+
+                using (var importer = connection.BeginBinaryImport(copyCmd))
+                {
+                    foreach (var eD in eDisclosure)
+                    {
+                        await importer.StartRowAsync(stoppingToken);
+
+                        await importer.WriteAsync(eD.BeginString, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync((int)eD.BodyLength, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eD.MsgType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eD.SenderCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eD.TargetCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eD.MsgSeqNum, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(
+                            DateTime.ParseExact(eD.SendingTime, "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                            NpgsqlDbType.Timestamp,
+                            stoppingToken
+                            );
+                        await importer.WriteAsync(eD.MarketID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eD.SecurityExchange, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eD.Symbol, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eD.SymbolName, NpgsqlDbType.Text, stoppingToken);
+                        await importer.WriteAsync(eD.DisclosureID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eD.TotalMsgNo, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(eD.CurrentMsgNo, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(eD.LanquageCategory, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eD.DataCategory, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eD.PublicInformationDate, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eD.TransmissionDate, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eD.ProcessType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eD.Headline, NpgsqlDbType.Text, stoppingToken);
+                        await importer.WriteAsync(eD.Body, NpgsqlDbType.Text, stoppingToken);
+                        await importer.WriteAsync(long.Parse(eD.CheckSum), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+                    }
+
+                    await importer.CompleteAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "InsertEDisclosureWithCopyAsync error");
+            }
+        }
+        private async Task InsertERandomEndWithCopyAsync(NpgsqlConnection connection, List<ERandomEnd> eRandomEnd, CancellationToken stoppingToken)
+        {
+            try
+            {
+                var copyCmd = @"
+                COPY public.msg_mw (
+                    beginstring,
+                    bodylength,
+                    msgtype,
+                    sendercompid,
+                    targetcompid,
+                    msgseqnum,
+                    sendingtime,
+                    marketid,
+                    boardid,
+                    symbol,
+                    transacttime,
+                    reapplyclassification,
+                    retentativeexecutionprice,
+                    reestimatedhighestprice,
+                    reehighestpricedisparater,
+                    reestimatedlowestprice,
+                    reelowestpricedisparater,
+                    latestprice,
+                    latestpricedisparateratio,
+                    randomendreleasetime,
+                    checksum,
+                    date
+                ) FROM STDIN (FORMAT BINARY)";
+
+                using (var importer = await connection.BeginBinaryImportAsync(copyCmd, stoppingToken))
+                {
+                    foreach (var eRD in eRandomEnd)
+                    {
+                        await importer.StartRowAsync(stoppingToken);
+
+                        await importer.WriteAsync(eRD.BeginString, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync((int)eRD.BodyLength, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(eRD.MsgType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eRD.SenderCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eRD.TargetCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eRD.MsgSeqNum, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(
+                            DateTime.ParseExact(eRD.SendingTime, "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                            NpgsqlDbType.Timestamp,
+                            stoppingToken
+                            );
+                        await importer.WriteAsync(eRD.MarketID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eRD.BoardID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eRD.Symbol, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eRD.TransactTime, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eRD.RandomEndApplyClassification, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(eRD.RandomEndTentativeExecutionPrice, NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(eRD.RandomEndEstimatedHighestPrice, NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(eRD.RandomEndEstimatedHighestPriceDisparateRatio, NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(eRD.RandomEndEstimatedLowestPrice, NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(eRD.RandomEndEstimatedLowestPriceDisparateRatio, NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(eRD.LatestPrice, NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(eRD.LatestPriceDisparateRatio, NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(eRD.RandomEndReleaseTimes, NpgsqlDbType.Timestamp, stoppingToken);
+                        await importer.WriteAsync(long.Parse(eRD.CheckSum), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+                    }
+
+                    await importer.CompleteAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "InsertERandomEndWithCopyAsync error");
+            }
+        }
+        private async Task InsertEPriceLimitExpansionWithCopyAsync(NpgsqlConnection connection, List<EPriceLimitExpansion> ePriceLimitEx, CancellationToken stoppingToken)
+        {
+            try
+            {
+                var copyCmd = @"
+                COPY public.msg_mx (
+                    beginstring,
+                    bodylength,
+                    msgtype,
+                    sendercompid,
+                    targetcompid,
+                    msgseqnum,
+                    sendingtime,
+                    marketid,
+                    boardid,
+                    symbol,
+                    highlimitprice,
+                    lowlimitprice,
+                    pleuplmtstep,
+                    plelwlmtstep,
+                    checksum,
+                    date
+                ) FROM STDIN (FORMAT BINARY)";
+
+                using (var importer = await connection.BeginBinaryImportAsync(copyCmd, stoppingToken))
+                {
+                    foreach (var ePLE in ePriceLimitEx)
+                    {
+                        await importer.StartRowAsync(stoppingToken);
+
+                        await importer.WriteAsync(ePLE.BeginString, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync((int)ePLE.BodyLength, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(ePLE.MsgType, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(ePLE.SenderCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(ePLE.TargetCompID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(ePLE.MsgSeqNum, NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(
+                            DateTime.ParseExact(ePLE.SendingTime, "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                            NpgsqlDbType.Timestamp,
+                            stoppingToken
+                            );
+                        await importer.WriteAsync(ePLE.MarketID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(ePLE.BoardID, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(ePLE.Symbol, NpgsqlDbType.Varchar, stoppingToken);
+                        await importer.WriteAsync(ePLE.HighLimitPrice, NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(ePLE.LowLimitPrice, NpgsqlDbType.Numeric, stoppingToken);
+                        await importer.WriteAsync(ePLE.PleUpLmtStep, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(ePLE.PleLwLmtStep, NpgsqlDbType.Integer, stoppingToken);
+                        await importer.WriteAsync(long.Parse(ePLE.CheckSum), NpgsqlDbType.Bigint, stoppingToken);
+                        await importer.WriteAsync(DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), NpgsqlDbType.Timestamp, stoppingToken);
+                    }
+
+                    await importer.CompleteAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "InsertEPriceLimitExpansionWithCopyAsync error");
+            }
+        }
         private object ToDbNullIfInvalid(long? value)
         {
             return (value.HasValue && (value.Value == -9999999 || value.Value == 0.0000)) ? DBNull.Value : (object?)value;
@@ -1154,227 +2341,66 @@ namespace SAVER_MDDS_POSTGRES.Workers
         {
             return (value.HasValue && (value.Value == -9999999 || value.Value == 0.0000)) ? DBNull.Value : (object?)value;
         }
-        private TSecurityDefinition MapSecurityDefinition(ESecurityDefinition src)
+        private async Task SendStatusToMonitor(string strActiveTime, string strIP, string AppName, int intRowCount, long lngDuration)
         {
-            return new TSecurityDefinition
+            try
             {
-                beginstring = src.BeginString,
-                bodylength = (int)src.BodyLength,
-                msgtype = src.MsgType,
-                sendercompid = src.SenderCompID,
-                targetcompid = src.TargetCompID,
-                msgseqnum = src.MsgSeqNum,
-                sendingtime = DateTime.ParseExact(
-                    src.SendingTime,
-                    "yyyy-MM-dd HH:mm:ss.fff",   // format khớp với chuỗi
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.None
-                ),
-                //acreatetime = DateTime.Now,
-                marketid = src.MarketID,
-                boardid = src.BoardID,
-                totnumreports = src.TotNumReports,
-                securityexchange = src.SecurityExchange,
-                symbol = src.Symbol,
-                tickercode = src.TickerCode,
-                symbolshortcode = src.SymbolShortCode,
-                symbolname = src.SymbolName,
-                symbolenname = src.SymbolEnglishName,
-                productid = src.ProductID,
-                productgrpid = src.ProductGrpID,
-                securitygroupid = src.SecurityGroupID,
-                putorcall = src.PutOrCall,
-                exercisestyle = src.ExerciseStyle,
-                maturitymonthyear = src.MaturityMonthYear,
-                maturitydate = src.MaturityDate,
-                issuer = src.Issuer,
-                issuedate = src.IssueDate,
-                contractmultiplier = (decimal)(src.ContractMultiplier),
-                couponrate = (decimal)(src.CouponRate),
-                currency = src.Currency,
-                listedshares = src.ListedShares,
-                highlimitprice = (decimal)(src.HighLimitPrice),
-                lowlimitprice = (decimal)(src.LowLimitPrice),
-                strikeprice = (decimal)src.StrikePrice,
-                securitystatus = src.SecurityStatus,
-                contractsize = (decimal)src.ContractSize,
-                settlmethod = src.SettlMethod,
-                yield = (decimal)src.Yield,
-                referenceprice = (decimal)src.ReferencePrice,
-                evaluationprice = (decimal)src.EvaluationPrice,
-                hgstorderprice = (decimal)src.HgstOrderPrice,
-                lwstorderprice = (decimal)src.LwstOrderPrice,
-                prevclosepx = (decimal)src.PrevClosePx,
-                symbolcloseinfopxtype = src.SymbolCloseInfoPxType,
-                firsttradingdate = src.FirstTradingDate,
-                finaltradedate = src.FinalTradeDate,
-                finalsettledate = src.FinalSettleDate,
-                listingdate = src.ListingDate,
-                exclasstype = src.ExClassType,
-                vwap = (decimal)src.VWAP,
-                symboladminstatuscode = src.SymbolAdminStatusCode,
-                symboltradingmethodsc = src.SymbolTradingMethodStatusCode,
-                symboltradingsantionsc = src.SymbolTradingSantionStatusCode,
-                checksum = src.CheckSum,
-                sectortypecode = src.SectorTypeCode,
-                redumptiondate = src.RedumptionDate,
-            };
+                string strJsonB = EGlobalConfig.TEMPLATE_JSON_TYPE_STATUS;
+                string strAppName = AppName;
+                string strRowID = strAppName;
+                string strKey = strRowID;
+                string strOut = "";
+
+                //tao json
+                strJsonB = strJsonB.Replace("(DateTimeMonitor)", DateTime.Now.ToString(EGlobalConfig.FORMAT_DATETIME));
+                strJsonB = strJsonB.Replace("(RowID)", strRowID);
+                strJsonB = strJsonB.Replace("(StartedTime)", strActiveTime);
+                strJsonB = strJsonB.Replace("(ActiveTime)", strActiveTime);
+                strJsonB = strJsonB.Replace("(RowCount)", intRowCount.ToString());
+                strJsonB = strJsonB.Replace("(DurationFeeder)", lngDuration.ToString());
+
+                try
+                {
+                    var redisDb = _redis.GetDatabase();
+                    var channel = _redis.GetSubscriber();
+
+                    await channel.PublishAsync(EGlobalConfig.m_strChannelMonitor, strJsonB);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "SendStatusToMonitor Redis error");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "SendStatusToMonitor error");
+            }
         }
-        private TPrice MapPrice(EPrice eP)
+        private string GetLocalDateTime()
         {
-            return new TPrice
+            return DateTime.Now.ToString(EGlobalConfig.DATETIME_MONITOR);
+        }
+        private string GetLocalIp()
+        {
+            try
             {
-                abeginstring = eP.BeginString,
-                abodylength = eP.BodyLength,
-                amsgtype = eP.MsgType,
-                asendercompid = eP.SenderCompID,
-                atargetcompid = eP.TargetCompID,
-                amsgseqnum = eP.MsgSeqNum,
-                asendingtime = DateTime.ParseExact(
-                    eP.SendingTime,
-                    "yyyyMMdd HH:mm:ss.fff",   // format khớp với chuỗi
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.None
-                ),
-
-                acreatetime = DateTime.Now,
-                amarketid = eP.MarketID,
-                aboardid = eP.BoardID,
-                atradingsessionid = eP.TradingSessionID,
-                atransacttime = eP.TransactTime,
-                asymbol = eP.Symbol,
-                atradedate = DateTime.ParseExact(
-                    eP.TradeDate,
-                    "yyyyMMdd",
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.None
-                ),
-                atotalvolumetraded = eP.TotalVolumeTraded,
-                agrosstradeamt = eP.TotalVolumeTraded,
-                aselltotorderqty = eP.TotalVolumeTraded,
-                abuytotorderqty = eP.BuyTotOrderQty,
-                asellvalidordercnt = eP.SellValidOrderCnt,
-                abuyvalidordercnt = eP.BuyValidOrderCnt,
-                anodmentries = eP.NoMDEntries,
-
-                abuyprice1 = (decimal)eP.BuyPrice1,
-                abuyquantity1 = eP.BuyQuantity1,
-                abuyprice1_noo = eP.BuyPrice1_NOO,
-                abuyprice1_mdey = (decimal)eP.BuyPrice1_MDEY,
-                abuyprice1_mdemms = eP.BuyPrice1_MDEMMS,
-                asellprice1 = (decimal)eP.SellPrice1,
-                asellquantity1 = eP.SellQuantity1,
-                asellprice1_noo = eP.SellPrice1_NOO,
-                asellprice1_mdey = (decimal)eP.SellPrice1_MDEY,
-                asellprice1_mdemms = eP.SellPrice1_MDEMMS,
-
-                abuyprice2 = (decimal)eP.BuyPrice2,
-                abuyquantity2 = eP.BuyQuantity2,
-                abuyprice2_noo = eP.BuyPrice2_NOO,
-                abuyprice2_mdey = (decimal)eP.BuyPrice2_MDEY,
-                abuyprice2_mdemms = eP.BuyPrice2_MDEMMS,
-                asellprice2 = (decimal)eP.SellPrice2,
-                asellquantity2 = eP.SellQuantity2,
-                asellprice2_noo = eP.SellPrice2_NOO,
-                asellprice2_mdey = (decimal)eP.SellPrice2_MDEY,
-                asellprice2_mdemms = eP.SellPrice2_MDEMMS,
-
-                abuyprice3 = (decimal)eP.BuyPrice3,
-                abuyquantity3 = eP.BuyQuantity3,
-                abuyprice3_noo = eP.BuyPrice3_NOO,
-                abuyprice3_mdey = (decimal)eP.BuyPrice3_MDEY,
-                abuyprice3_mdemms = eP.BuyPrice3_MDEMMS,
-                asellprice3 = (decimal)eP.SellPrice3,
-                asellquantity3 = eP.SellQuantity3,
-                asellprice3_noo = eP.SellPrice3_NOO,
-                asellprice3_mdey = (decimal)eP.SellPrice3_MDEY,
-                asellprice3_mdemms = eP.SellPrice3_MDEMMS,
-
-                abuyprice4 = (decimal)eP.BuyPrice4,
-                abuyquantity4 = eP.BuyQuantity4,
-                abuyprice4_noo = eP.BuyPrice4_NOO,
-                abuyprice4_mdey = (decimal)eP.BuyPrice4_MDEY,
-                abuyprice4_mdemms = eP.BuyPrice4_MDEMMS,
-                asellprice4 = (decimal)eP.SellPrice4,
-                asellquantity4 = eP.SellQuantity4,
-                asellprice4_noo = eP.SellPrice4_NOO,
-                asellprice4_mdey = (decimal)eP.SellPrice4_MDEY,
-                asellprice4_mdemms = eP.SellPrice4_MDEMMS,
-
-                abuyprice5 = (decimal)eP.BuyPrice5,
-                abuyquantity5 = eP.BuyQuantity5,
-                abuyprice5_noo = eP.BuyPrice5_NOO,
-                abuyprice5_mdey = (decimal)eP.BuyPrice5_MDEY,
-                abuyprice5_mdemms = eP.BuyPrice5_MDEMMS,
-                asellprice5 = (decimal)eP.SellPrice5,
-                asellquantity5 = eP.SellQuantity5,
-                asellprice5_noo = eP.SellPrice5_NOO,
-                asellprice5_mdey = (decimal)eP.SellPrice5_MDEY,
-                asellprice5_mdemms = eP.SellPrice5_MDEMMS,
-
-                abuyprice6 = (decimal)eP.BuyPrice6,
-                abuyquantity6 = eP.BuyQuantity6,
-                abuyprice6_noo = eP.BuyPrice6_NOO,
-                abuyprice6_mdey = (decimal)eP.BuyPrice6_MDEY,
-                abuyprice6_mdemms = eP.BuyPrice6_MDEMMS,
-                asellprice6 = (decimal)eP.SellPrice6,
-                asellquantity6 = eP.SellQuantity6,
-                asellprice6_noo = eP.SellPrice6_NOO,
-                asellprice6_mdey = (decimal)eP.SellPrice6_MDEY,
-                asellprice6_mdemms = eP.SellPrice6_MDEMMS,
-
-                abuyprice7 = (decimal)eP.BuyPrice7,
-                abuyquantity7 = eP.BuyQuantity7,
-                abuyprice7_noo = eP.BuyPrice7_NOO,
-                abuyprice7_mdey = (decimal)eP.BuyPrice7_MDEY,
-                abuyprice7_mdemms = eP.BuyPrice7_MDEMMS,
-                asellprice7 = (decimal)eP.SellPrice7,
-                asellquantity7 = eP.SellQuantity7,
-                asellprice7_noo = eP.SellPrice7_NOO,
-                asellprice7_mdey = (decimal)eP.SellPrice7_MDEY,
-                asellprice7_mdemms = eP.SellPrice7_MDEMMS,
-
-                abuyprice8 = (decimal)eP.BuyPrice8,
-                abuyquantity8 = eP.BuyQuantity8,
-                abuyprice8_noo = eP.BuyPrice8_NOO,
-                abuyprice8_mdey = (decimal)eP.BuyPrice8_MDEY,
-                abuyprice8_mdemms = eP.BuyPrice8_MDEMMS,
-                asellprice8 = (decimal)eP.SellPrice8,
-                asellquantity8 = eP.SellQuantity8,
-                asellprice8_noo = eP.SellPrice8_NOO,
-                asellprice8_mdey = (decimal)eP.SellPrice8_MDEY,
-                asellprice8_mdemms = eP.SellPrice8_MDEMMS,
-
-                abuyprice9 = (decimal)eP.BuyPrice9,
-                abuyquantity9 = eP.BuyQuantity9,
-                abuyprice9_noo = eP.BuyPrice9_NOO,
-                abuyprice9_mdey = (decimal)eP.BuyPrice9_MDEY,
-                abuyprice9_mdemms = eP.BuyPrice9_MDEMMS,
-                asellprice9 = (decimal)eP.SellPrice9,
-                asellquantity9 = eP.SellQuantity9,
-                asellprice9_noo = eP.SellPrice9_NOO,
-                asellprice9_mdey = (decimal)eP.SellPrice9_MDEY,
-                asellprice9_mdemms = eP.SellPrice9_MDEMMS,
-
-                abuyprice10 = (decimal)eP.BuyPrice10,
-                abuyquantity10 = eP.BuyQuantity10,
-                abuyprice10_noo = eP.BuyPrice10_NOO,
-                abuyprice10_mdey = (decimal)eP.BuyPrice10_MDEY,
-                abuyprice10_mdemms = eP.BuyPrice10_MDEMMS,
-                asellprice10 = (decimal)eP.SellPrice10,
-                asellquantity10 = eP.SellQuantity10,
-                asellprice10_noo = eP.SellPrice10_NOO,
-                asellprice10_mdey = (decimal)eP.SellPrice10_MDEY,
-                asellprice10_mdemms = eP.SellPrice10_MDEMMS,
-
-                amatchprice = (decimal)eP.MatchPrice,
-                amatchquantity = eP.MatchQuantity,
-                aopenprice = (decimal)eP.OpenPrice,
-                acloseprice = (decimal)eP.ClosePrice,
-                ahighestprice = (decimal)eP.HighestPrice,
-                alowestprice = (decimal)eP.HighestPrice,
-                achecksum = eP.CheckSum,
-            };
-        }       
+                string hostName = Dns.GetHostName();
+                System.Net.IPHostEntry ipE = Dns.GetHostEntry(hostName);
+                IPAddress[] ipAddresses = ipE.AddressList;
+                foreach (IPAddress ip in ipAddresses)
+                {
+                    string localIP = ip.ToString();
+                    foreach (string ipPrefix in EGlobalConfig.PREFIX_IP_LIST)
+                        if (localIP.IndexOf(ipPrefix) != -1)
+                            return localIP;
+                }
+                return EGlobalConfig.UNKNOWN_IP;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "GetLocalIp error");
+                return EGlobalConfig.UNKNOWN_IP;
+            }
+        }
     }
 }
