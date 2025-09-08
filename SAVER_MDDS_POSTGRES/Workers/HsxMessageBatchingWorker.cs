@@ -1,6 +1,5 @@
 ﻿using SAVER_MDDS_POSTGRES.Data.Models;
 using SAVER_MDDS_POSTGRES.Data;
-using SAVER_MDDS_POSTGRES.Parsers.FIX;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -39,7 +38,9 @@ namespace SAVER_MDDS_POSTGRES.Workers
         //Sử dụng IServiceProvider để lấy channel thứ hai đã được đăng ký
         public HsxMessageBatchingWorker(IServiceProvider serviceProvider, ILogger<HsxMessageBatchingWorker> logger, IServiceScopeFactory scopeFactory, IOptions<RabbitMQSettings> rabbitMqOptions,IConnectionMultiplexer redis)
         {
-            _channelReader = serviceProvider.GetServices<Channel<object>>().Skip(1).First();
+
+            //_channelReader = serviceProvider.GetServices<Channel<object>>().Skip(1).First();
+            _channelReader = serviceProvider.GetServices<Channel<object>>().First();
             _logger = logger;
             _scopeFactory = scopeFactory;
             _redis = redis;

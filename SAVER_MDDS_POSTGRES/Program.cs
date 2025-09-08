@@ -1,13 +1,4 @@
-﻿//using SAVER_MDDS_POSTGRES;
-
-//var builder = Host.CreateApplicationBuilder(args);
-//builder.Services.AddHostedService<Worker>();
-
-//var host = builder.Build();
-//host.Run();
-
-// Tạo một Hosted Service
-using RabbitMQ.Client;
+﻿using RabbitMQ.Client;
 using SAVER_MDDS_POSTGRES.Data;
 using SAVER_MDDS_POSTGRES.Services.Interfaces;
 using SAVER_MDDS_POSTGRES.Services;
@@ -20,8 +11,6 @@ using static SAVER_MDDS_POSTGRES.Settings.RabbitMQSetting;
 using Manonero.Logger.Kafka.Settings;
 using SAVER_MDDS_POSTGRES.Parsers.Interfaces;
 using SAVER_MDDS_POSTGRES.Parsers;
-using SAVER_MDDS_POSTGRES.Parsers.FIX;
-using SAVER_MDDS_POSTGRES.Converters;
 using System.Threading.Channels;
 using StackExchange.Redis;
 
@@ -54,17 +43,15 @@ IHost host = Host.CreateDefaultBuilder(args)
         });
         // TẠO HAI CHANNEL RIÊNG BIỆT CHO MỖI SÀN
         services.AddSingleton(provider => Channel.CreateUnbounded<object>(new UnboundedChannelOptions { SingleReader = true }));
-        services.AddSingleton(provider => Channel.CreateUnbounded<object>(new UnboundedChannelOptions { SingleReader = true }));
+        //services.AddSingleton(provider => Channel.CreateUnbounded<object>(new UnboundedChannelOptions { SingleReader = true }));
         // Đăng ký các dịch vụ
         services.AddScoped<IMessageService, MessageService>();
-        services.AddSingleton<FIXMessageParser>();
-        services.AddSingleton<FixJsonConverter>();
         services.AddSingleton<IMessageParserFactory, MessageParserFactory>();
 
-        services.AddHostedService<HnxMessageConsumerWorker>();
+        //services.AddHostedService<HnxMessageConsumerWorker>();
         services.AddHostedService<HsxMessageConsumerWorker>();
         // ĐĂNG KÝ HAI WORKER XỬ LÝ BATCH RIÊNG BIỆT
-        services.AddHostedService<HnxMessageBatchingWorker>();
+        //services.AddHostedService<HnxMessageBatchingWorker>();
         services.AddHostedService<HsxMessageBatchingWorker>();
     })
     .Build();

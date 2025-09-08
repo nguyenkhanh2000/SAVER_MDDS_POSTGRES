@@ -13,14 +13,14 @@ namespace SAVER_MDDS_POSTGRES.Parsers
     // class này chứa logic để nhận msg raw và return về một IMessageParser 
     public class MessageParserFactory : IMessageParserFactory
     {
-        private readonly Dictionary<string, IMessageParser> _parsers;
+        //private readonly Dictionary<string, IMessageParser> _parsers;
         //private readonly FIXMessageParser _genericFixParser;
         public TimeZoneInfo timeZone = TimeZoneInfo.FindSystemTimeZoneById("SE Asia Standard Time");
-        public MessageParserFactory(IEnumerable<IMessageParser> parsers)
-        {
-            _parsers = parsers.ToDictionary(p => p.GetType().Name);
-            //_genericFixParser = new FIXMessageParser();
-        }
+        //public MessageParserFactory(/*IEnumerable<IMessageParser> parsers*/)
+        //{
+        //    //_parsers = parsers.ToDictionary(p => p.GetType().Name);
+        //    //_genericFixParser = new FIXMessageParser();
+        //}
 
         public async Task<object> Parse(string rawMessage)
         {

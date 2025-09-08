@@ -40,7 +40,8 @@ namespace SAVER_MDDS_POSTGRES.Workers
             _hsxQueueConfig = rabbitMqOptions.Value.HsxQueue;
             _parserFactory = parserFactory;
             // Lấy channel thứ hai đã được đăng ký (HSX)
-            _channelWriter = serviceProvider.GetServices<Channel<object>>().Skip(1).First();
+            //_channelWriter = serviceProvider.GetServices<Channel<object>>().Skip(1).First();
+            _channelWriter = serviceProvider.GetServices<Channel<object>>().First();
             _redis = redis; 
         }
 
