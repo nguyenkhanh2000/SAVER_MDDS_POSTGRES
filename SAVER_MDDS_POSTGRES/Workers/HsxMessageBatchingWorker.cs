@@ -21,6 +21,8 @@ using Confluent.Kafka;
 using static Microsoft.EntityFrameworkCore.DbLoggerCategory.Database;
 using StackExchange.Redis;
 using System.Net;
+using Microsoft.Extensions.Options;
+using static SAVER_MDDS_POSTGRES.Settings.RabbitMQSetting;
 
 namespace SAVER_MDDS_POSTGRES.Workers
 {
@@ -31,16 +33,18 @@ namespace SAVER_MDDS_POSTGRES.Workers
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly IConnectionMultiplexer _redis;
 
-        private const int BatchSize = 5000;
-        private static readonly TimeSpan TimeWindow = TimeSpan.FromMilliseconds(500);
+        private readonly int _batchSize;
+        private readonly TimeSpan TimeWindow;
 
         //Sử dụng IServiceProvider để lấy channel thứ hai đã được đăng ký
-        public HsxMessageBatchingWorker(IServiceProvider serviceProvider, ILogger<HsxMessageBatchingWorker> logger, IServiceScopeFactory scopeFactory, IConnectionMultiplexer redis)
+        public HsxMessageBatchingWorker(IServiceProvider serviceProvider, ILogger<HsxMessageBatchingWorker> logger, IServiceScopeFactory scopeFactory, IOptions<RabbitMQSettings> rabbitMqOptions,IConnectionMultiplexer redis)
         {
             _channelReader = serviceProvider.GetServices<Channel<object>>().Skip(1).First();
             _logger = logger;
             _scopeFactory = scopeFactory;
             _redis = redis;
+            _batchSize = rabbitMqOptions.Value.BatchSize;
+            TimeWindow = TimeSpan.FromMilliseconds(rabbitMqOptions.Value.TIME_DELAY);
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -49,6 +53,7 @@ namespace SAVER_MDDS_POSTGRES.Workers
 
             while (!stoppingToken.IsCancellationRequested)
             {
+                var SW = System.Diagnostics.Stopwatch.StartNew();
                 var messages = new List<object>();
                 try
                 {
@@ -56,9 +61,9 @@ namespace SAVER_MDDS_POSTGRES.Workers
 
                     if (messages.Count > 0)
                     {
-                        var SW = System.Diagnostics.Stopwatch.StartNew();
+                        
                         await ProcessBatchAsync(messages, stoppingToken);
-                        await SendStatusToMonitor(GetLocalDateTime(), GetLocalIp(), "HSXS5.0", messages.Count(), SW.ElapsedMilliseconds);
+                        
                     }
                 }
                 catch (OperationCanceledException)
@@ -73,6 +78,7 @@ namespace SAVER_MDDS_POSTGRES.Workers
                 {
                     _logger.LogError(ex, "Lỗi không xác định khi xử lý batch tin nhắn HSX.");
                 }
+                await SendStatusToMonitor(GetLocalDateTime(), GetLocalIp(), "HSXS5.0", messages.Count(), SW.ElapsedMilliseconds);
             }
             _logger.LogInformation("HsxMessageBatchingWorker đã dừng.");
         }
@@ -89,7 +95,7 @@ namespace SAVER_MDDS_POSTGRES.Workers
             using var timeoutCts = new CancellationTokenSource(TimeWindow);
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, timeoutCts.Token);
 
-            while (messages.Count < BatchSize && await reader.WaitToReadAsync(linkedCts.Token))
+            while (messages.Count < _batchSize && await reader.WaitToReadAsync(linkedCts.Token))
             {
                 if (reader.TryRead(out var message))
                 {
@@ -152,18 +158,18 @@ namespace SAVER_MDDS_POSTGRES.Workers
                         });
 
                         // Logging for specific types
-                        if (type == typeof(ESecurityDefinition))
-                        {
-                            _logger.LogInformation($"Đã bulk insert {items.Count} ESecurityDefinition tin nhắn.");
-                        }
-                        else if (type == typeof(EPrice))
-                        {
-                            _logger.LogInformation($"Đã bulk insert {items.Count} EPrice tin nhắn.");
-                        }
-                        else if (type == typeof(EPriceRecovery))
-                        {
-                            _logger.LogInformation($"Đã bulk insert {items.Count} EPriceRecovery tin nhắn.");
-                        }
+                        //if (type == typeof(ESecurityDefinition))
+                        //{
+                        //    _logger.LogInformation($"Đã bulk insert {items.Count} ESecurityDefinition tin nhắn.");
+                        //}
+                        //else if (type == typeof(EPrice))
+                        //{
+                        //    _logger.LogInformation($"Đã bulk insert {items.Count} EPrice tin nhắn.");
+                        //}
+                        //else if (type == typeof(EPriceRecovery))
+                        //{
+                        //    _logger.LogInformation($"Đã bulk insert {items.Count} EPriceRecovery tin nhắn.");
+                        //}
                     }
                 }
             }

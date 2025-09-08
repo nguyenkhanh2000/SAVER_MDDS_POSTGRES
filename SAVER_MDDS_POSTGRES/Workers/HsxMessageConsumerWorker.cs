@@ -11,6 +11,9 @@ using static SAVER_MDDS_POSTGRES.Settings.RabbitMQSetting;
 using SAVER_MDDS_POSTGRES.Parsers.Interfaces;
 using System.Threading.Channels;
 using Confluent.Kafka;
+using StackExchange.Redis;
+using SAVER_MDDS_POSTGRES.Data.Models;
+using System.Net;
 
 namespace SAVER_MDDS_POSTGRES.Workers
 {
@@ -24,7 +27,13 @@ namespace SAVER_MDDS_POSTGRES.Workers
         private IConnection _connection; // Kết nối riêng cho Worker này
         private IModel _channel;
 
-        public HsxMessageConsumerWorker(ILogger<HsxMessageConsumerWorker> logger, IServiceScopeFactory scopeFactory, IOptions<RabbitMQSettings> rabbitMqOptions, IMessageParserFactory parserFactory, IServiceProvider serviceProvider)
+        IConnectionMultiplexer _redis;
+
+        //debug ~ test
+        private long _messageCount = 0;
+        private Timer _timer;
+
+        public HsxMessageConsumerWorker(ILogger<HsxMessageConsumerWorker> logger, IServiceScopeFactory scopeFactory, IOptions<RabbitMQSettings> rabbitMqOptions, IMessageParserFactory parserFactory, IServiceProvider serviceProvider, IConnectionMultiplexer redis)
         {
             _logger = logger;
             _scopeFactory = scopeFactory;
@@ -32,6 +41,7 @@ namespace SAVER_MDDS_POSTGRES.Workers
             _parserFactory = parserFactory;
             // Lấy channel thứ hai đã được đăng ký (HSX)
             _channelWriter = serviceProvider.GetServices<Channel<object>>().Skip(1).First();
+            _redis = redis; 
         }
 
         public override Task StartAsync(CancellationToken cancellationToken)
@@ -74,6 +84,9 @@ namespace SAVER_MDDS_POSTGRES.Workers
             {
                 stoppingToken.ThrowIfCancellationRequested();
 
+                // Đặt timer đo tốc độ consume mỗi 1 giây - debug ~ loadtest
+                _timer = new Timer(LogConsumeRate, null, TimeSpan.Zero, TimeSpan.FromSeconds(1));
+
                 var consumer = new EventingBasicConsumer(_channel);
                 consumer.Received += async (model, ea) =>
                 {
@@ -82,6 +95,8 @@ namespace SAVER_MDDS_POSTGRES.Workers
                     //_logger.LogInformation($"Nhận tin nhắn từ HSX: {message}");
 
                     await ProcessMessageAsync(message);
+
+                    Interlocked.Increment(ref _messageCount); // tăng count khi nhận message - debug ~ loadtest
 
                     _channel.BasicAck(deliveryTag: ea.DeliveryTag, multiple: false);
                 };
@@ -123,6 +138,74 @@ namespace SAVER_MDDS_POSTGRES.Workers
             _connection?.Close();
             _logger.LogInformation("HSX Worker đã dừng.");
             return base.StopAsync(cancellationToken);
-        }       
+        }
+        private void LogConsumeRate(object state)
+        {
+            // Lấy và reset số lượng message đã nhận
+            var count = Interlocked.Exchange(ref _messageCount, 0);
+            //_logger.LogInformation($"Consumer rate: {count} msg/s");
+            SendStatusToMonitor(GetLocalDateTime(), GetLocalIp(), "HSXS5_0RD", (int)count, 1000);
+        }
+        private async Task SendStatusToMonitor(string strActiveTime, string strIP, string AppName, int intRowCount, long lngDuration)
+        {
+            try
+            {
+                string strJsonB = EGlobalConfig.TEMPLATE_JSON_TYPE_STATUS;
+                string strAppName = AppName;
+                string strRowID = strAppName;
+                string strKey = strRowID;
+                string strOut = "";
+
+                //tao json
+                strJsonB = strJsonB.Replace("(DateTimeMonitor)", DateTime.Now.ToString(EGlobalConfig.FORMAT_DATETIME));
+                strJsonB = strJsonB.Replace("(RowID)", strRowID);
+                strJsonB = strJsonB.Replace("(StartedTime)", strActiveTime);
+                strJsonB = strJsonB.Replace("(ActiveTime)", strActiveTime);
+                strJsonB = strJsonB.Replace("(RowCount)", intRowCount.ToString());
+                strJsonB = strJsonB.Replace("(DurationFeeder)", lngDuration.ToString());
+
+                try
+                {
+                    var redisDb = _redis.GetDatabase();
+                    var channel = _redis.GetSubscriber();
+
+                    await channel.PublishAsync(EGlobalConfig.m_strChannelMonitor, strJsonB);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "SendStatusToMonitor Redis error");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "SendStatusToMonitor error");
+            }
+        }
+        private string GetLocalDateTime()
+        {
+            return DateTime.Now.ToString(EGlobalConfig.DATETIME_MONITOR);
+        }
+        private string GetLocalIp()
+        {
+            try
+            {
+                string hostName = Dns.GetHostName();
+                System.Net.IPHostEntry ipE = Dns.GetHostEntry(hostName);
+                IPAddress[] ipAddresses = ipE.AddressList;
+                foreach (IPAddress ip in ipAddresses)
+                {
+                    string localIP = ip.ToString();
+                    foreach (string ipPrefix in EGlobalConfig.PREFIX_IP_LIST)
+                        if (localIP.IndexOf(ipPrefix) != -1)
+                            return localIP;
+                }
+                return EGlobalConfig.UNKNOWN_IP;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "GetLocalIp error");
+                return EGlobalConfig.UNKNOWN_IP;
+            }
+        }
     }
 }

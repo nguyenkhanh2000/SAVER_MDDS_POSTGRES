@@ -12,6 +12,8 @@ namespace SAVER_MDDS_POSTGRES.Settings
         {
             public QueueConfig HnxQueue { get; set; }
             public QueueConfig HsxQueue { get; set; }
+            public int BatchSize { get; set; }  
+            public int TIME_DELAY { get; set; }
         }
 
         public class QueueConfig

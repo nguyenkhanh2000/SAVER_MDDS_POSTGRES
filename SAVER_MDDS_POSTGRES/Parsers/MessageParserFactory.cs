@@ -22,7 +22,6 @@ namespace SAVER_MDDS_POSTGRES.Parsers
             //_genericFixParser = new FIXMessageParser();
         }
 
-
         public async Task<object> Parse(string rawMessage)
         {
             try
