@@ -1,0 +1,41 @@
+﻿apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: template-configmap
+data:
+# LoggingSetting
+LoggingSetting_Targets_Json_Template: "{'DateTime':'{date:format=yyyy-MM-dd HH:mm:ss.fff}','Level':'{level:uppercase=true:truncate=short}','App':'{appName}','Host':'{hostName}','IP':'{iPv4s}','Logger':'{logger}','Message':'{message}'}"
+LoggingSetting_Targets_Json_Topic: "log-savermdds_postgres"
+LoggingSetting_Targets_Json_AllowFieldsFromMessage: "true"
+LoggingSetting_Targets_Json_AutoRemoveFieldsFromMessage: "true"
+LoggingSetting_Rules_0_MaxLevel: "Crit"
+LoggingSetting_Rules_0_WriteTo: "Json"
+LoggingSetting_BootstrapServers: "10.26.7.58:9092,10.26.7.59:9092,10.26.7.60:9092"
+LoggingSetting_AllowConsoleLog: "true"
+
+# RabbitMQ - HNX
+RabbitMQ_HnxQueue_HostName: "localhost"
+RabbitMQ_HnxQueue_Port: "5672"
+RabbitMQ_HnxQueue_Username: "agent"
+RabbitMQ_HnxQueue_Password: "agent"
+RabbitMQ_HnxQueue_QueueName: "QueueHNXSaverKRX"
+RabbitMQ_HnxQueue_ExchangeName: "ExchangeHNXSaverKRX"
+RabbitMQ_HnxQueue_RoutingKey: "RoutingHNXSaverKRX"
+
+# RabbitMQ - HSX
+RabbitMQ_HsxQueue_HostName: "localhost"
+RabbitMQ_HsxQueue_Port: "5672"
+RabbitMQ_HsxQueue_Username: "agent"
+RabbitMQ_HsxQueue_Password: "agent"
+RabbitMQ_HsxQueue_QueueName: "QueueHSXSaverKRX"
+RabbitMQ_HsxQueue_ExchangeName: "ExchangeHSXSaverKRX"
+RabbitMQ_HsxQueue_RoutingKey: "RoutingHSXSaverKRX"
+
+RabbitMQ_BatchSize: "5000"
+RabbitMQ_TIME_DELAY: "500"
+
+# Postgres
+ConnectionStrings_PostgresConnection: "Host=10.26.244.10;Port=5000;Username=saver_price;Password=sAver_pr1ce;Database=stockprices"
+
+# Redis
+Redis_ConnectionString: "10.26.7.84:6379"
